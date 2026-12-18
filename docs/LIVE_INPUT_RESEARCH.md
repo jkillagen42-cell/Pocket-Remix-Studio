@@ -66,6 +66,17 @@ Research date: 2026-12-18. Scope: bring live audio into Pocket Remix Studio (iPh
 - `server/bench_live.py`: local GPU RTF/VRAM benchmark for the user’s PCs (Demucs optional import; prints JSON).
 - Tests: `tests/node/live-input.test.mjs` (capabilities, PCM16 decoding, hello validation, scheduling/drop logic, wss conversion) and `tests/server/test_live_input.py` (capabilities, stream plan, deterministic tone, `/api/live/sources`, WebSocket hello + two blocks, error path). Existing mixer, FX, MIDI, Demucs queue and PWA flows are unchanged.
 
+## 7.1 Automated browser check of the published prototype (2026-12-18)
+
+Checked on the live GitHub Pages PWA in an automated browser (no microphone permission was granted, no PC server was used):
+
+- The Music view shows the **Live audio input engine** prototype panel and the Guide includes the “Go live” step. **Refresh sources** lists the test tone and `Microphone · Microphone 1`; `capabilities.getUserMedia` is true on this browser.
+- **Start live input** with the test tone flips the pill to **Live**, disables Start, enables Stop, and `window.pocketRemixStudio.liveInput.snapshot()` reports `mode: "tone"`, `running: true`, `source: "Test tone · 220 Hz"`, `errors: ""`, `sampleRate: 44100` and the expected status text. The oscillator (sine, 220 Hz), input gain (0.18) and analyser are built and connected.
+- **Stop** returns the pill to **Off**, re-enables Start and reports `running: false`, `mode: "idle"`.
+- Settings diagnostics includes `Live input: idle · microphone available · WebSocket ready`, and when opened during a running tone it reads `Live input: Test tone · 220 Hz · …`.
+- No console errors, no unhandled rejections and no 404s (all 19 resource entries are 2xx). The Neon Nights demo, mixer, tabs and existing flows are unchanged.
+- **Not observable in that browser:** it keeps `AudioContext` suspended (`currentTime` stays 0) even after `resume()`, so the input level stayed 0 and the 220 Hz tone could not be heard; audible tone/meter movement, real microphone permission and a Chrome/Safari service worker still need the on-device check.
+
 ## 8. Still to verify on your devices
 
 1. iPhone 11 Safari and installed Home Screen app: microphone permission prompt, USB interface input, audible monitoring latency, feedback with/without headphones and recording a live take through the mixer/FX.
