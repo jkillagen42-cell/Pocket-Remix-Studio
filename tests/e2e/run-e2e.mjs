@@ -1203,7 +1203,7 @@ try {
     const paused = await waitFor(() => api.engine.playing === false && native.nowPlaying.slice(-1)[0]?.playing === false);
     const pausedInfo = native.nowPlaying.slice(-1)[0] || {};
     return {
-      handler: true, played, sought, paused,
+      handler: true, played, sought, pausedOk: paused,
       playing: { active: playingInfo.active, playing: playingInfo.playing, rate: playingInfo.rate, title: playingInfo.title },
       paused: { active: pausedInfo.active, playing: pausedInfo.playing, rate: pausedInfo.rate },
       infoCount: native.nowPlaying.length
@@ -1214,7 +1214,7 @@ try {
   check(iosTransport.playing.active === true && iosTransport.playing.playing === true && iosTransport.playing.rate === 1 &&
     /Neon Nights/.test(iosTransport.playing.title || ''), `Now Playing did not update for playback: ${JSON.stringify(iosTransport.playing)}`);
   check(iosTransport.sought === true, 'Remote seek command did not move the playhead');
-  check(iosTransport.paused === true && iosTransport.paused.active === true && iosTransport.paused.playing === false && iosTransport.paused.rate === 0,
+  check(iosTransport.pausedOk === true && iosTransport.paused.active === true && iosTransport.paused.playing === false && iosTransport.paused.rate === 0,
     `Now Playing did not update for pause: ${JSON.stringify(iosTransport.paused)}`);
 
   await iosPage.click('.tab-btn[data-view="sessions"]');

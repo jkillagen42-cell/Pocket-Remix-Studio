@@ -57,7 +57,7 @@ MIDI limitations: no SysEx, MTC, MPE, NRPN, 14-bit CC pairs, MIDI clock input/fo
 | `Pocket-Remix-Studio-<version>-x86_64.AppImage` | Linux x64 (Zorin/Ubuntu) | `chmod +x` then run. Needs FUSE 2 on some distros or `--appimage-extract-and-run`. |
 | `Pocket-Remix-Studio-<version>-amd64.deb` | Debian/Ubuntu/Zorin x64 | Install with `sudo apt install ./Pocket-Remix-Studio-<version>-amd64.deb` (or `sudo dpkg -i` + `sudo apt -f install`). |
 | Existing PWA | iPhone 11 | Unchanged install path: preview HTTPS URL → Safari → Add to Home Screen. Service worker caches the new MIDI/desktop/iOS-bridge modules too. |
-| Native iOS shell source (`ios/PocketRemixStudio.xcodeproj`) | iPhone (iOS 16.0+ target family) | Build in Xcode 15+; set an Apple development team for a device. Serves the bundled PWA from `prs://app/index.html`; no duplicated web files. Documents/Exports contains Files-shared takes and exports. **No IPA/TestFlight/App Store package is produced**; AppIcon reuses the 512 px icon. |
+| Native iOS shell source (`ios/PocketRemixStudio.xcodeproj`) | iPhone (iOS 16.0+ target family) | Build in Xcode 15+; set an Apple development team for a device. Serves the bundled PWA from `prs://app/index.html`; no duplicated web files. Documents/Exports contains Files-shared takes and exports. **No IPA/TestFlight/App Store package is produced**; no AppIcon image set is bundled yet. |
 
 The desktop packages include the static studio files, Electron shell and the optional `server/` scripts. They do **not** include Python, FFmpeg, PyTorch, Demucs or model weights. The built-in installer writes the server workspace to the Electron user-data directory and streams its log in the app; no terminal is required after Python 3.10–3.12 is installed.
 

@@ -55,7 +55,7 @@ This shell was written and compile-checked in CI; **it has not been run on a Mac
 - **Background audio still depends on WebKit.** The shell sets the `.playback` category, keeps the audio session active while playing and declares the `audio` background mode. WebKit may still throttle JavaScript timers in the background, which can affect JS-scheduled loops or MIDI clock output; the Web Audio graph, stems and already-scheduled loops are designed to keep playing.
 - **Core MIDI is a fallback, not a second MIDI stack.** If Web MIDI works and lists ports, it is used first; Core MIDI takes over when Web MIDI is unavailable, fails, or reports no ports while Core MIDI sees devices. Both feed the same `MidiController` routing/profiles/Learn/MIDI Out.
 - **AudioWorklet and secure-context APIs** (key-lock pitch shifter, `crypto.subtle`, Web MIDI) depend on how WebKit treats the local `prs://` scheme. The PWA already falls back when AudioWorklet or Web Crypto is unavailable; Core MIDI covers MIDI if Web MIDI is absent. The service worker is not registered under `prs://` because the assets are already local.
-- **No IPA, TestFlight or App Store packaging is included.** This is an Xcode source target; code signing, provisioning profiles, App Store metadata and a 1024 px marketing icon (the target currently reuses the existing 512 px icon) remain for distribution.
+- **No IPA, TestFlight or App Store packaging is included.** This is an Xcode source target; code signing, provisioning profiles, App Store metadata and a 1024 px marketing icon (no AppIcon image set is bundled yet; the build uses the system placeholder) remain for distribution.
 - **Spotify Web Playback SDK and DRM limits are unchanged.** Spotify playback in WKWebView depends on Spotify's browser support and Premium; Spotify audio is still not remixable.
 - The optional local neural server still runs on your PC; it cannot run inside the iOS app.
 
@@ -72,6 +72,6 @@ This shell was written and compile-checked in CI; **it has not been run on a Mac
 | `CoreMidiBridge.swift` | Core MIDI client/ports, endpoint listing, incoming forwarding and outgoing MIDI send. |
 | `Resources/PRSNativeBridge.js` | Low-level `window.prsNative` / `window.prsNativeMidi` injected at document start. |
 | `Info.plist` | Background audio mode, Files sharing keys, orientations, local-network description and ATS web-content exceptions. |
-| `Assets.xcassets` | Accent/launch colours and the existing app icon reused for the iOS target. |
+| `Assets.xcassets` | Accent/launch colours (no AppIcon image set yet). |
 
 Web-side files added for the shell: `js/ios-bridge.js` (optional bridge, Core MIDI shim and MIDI packet parsing), `js/ui-utils.js` (filename hints before downloads), `js/midi-engine.js` (Core MIDI fallback), `js/app.js` (Now Playing sync, remote transport commands, interruption handling), `tests/node/ios-bridge.test.mjs` and the native-shell step in `tests/e2e/run-e2e.mjs`.

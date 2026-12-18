@@ -34,7 +34,7 @@ Goal: finish and validate the native shell without changing the stem engine. The
 - Validate the v2.4.0 shell on macOS/Xcode, an iPhone Simulator and a physical iPhone 11: lock-screen/background playback, Now Playing/remote commands, Files app exports, interruptions/Siri and Core MIDI with the LX25+ over a USB adapter (see `ios/README.md`).
 - Add an in-app Share sheet for WAV bounces and live takes (in addition to the Files/Exports folder and Files app sharing already provided).
 - Add an optional iOS Live Activity for the active remix session alongside the shipped Now Playing integration.
-- Add a signing/TestFlight/App Store workflow and a 1024 px marketing icon; current target is source-only and reuses the 512 px web icon.
+- Add a signing/TestFlight/App Store workflow and a 1024 px marketing icon; current target is source-only and has no AppIcon image set yet.
 
 ## M2 — On-device neural stems
 
