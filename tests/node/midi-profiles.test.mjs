@@ -264,6 +264,14 @@ test('source display and virtual control sources', () => {
   assert.deepEqual(parseSourceKey('cc:74@*'), { type: 'cc', number: 74, channel: '*' });
   assert.equal(messageToSource({ type: 'noteon', channel: 1, note: 60, velocity: 0 }).type, 'noteoff');
   assert.equal(messageToSource({ type: 'cc', channel: 1, cc: 200, value: 1 }), null);
+  // Normalized value01 is used by continuous MIDI actions and sampler velocity.
+  const ccSrc = messageToSource({ type: 'cc', channel: 1, cc: 74, value: 64 });
+  assert.equal(ccSrc.value01, 64 / 127);
+  assert.equal(messageToSource({ type: 'cc', channel: 1, cc: 74, value: 127 }).value01, 1);
+  assert.equal(messageToSource({ type: 'cc', channel: 1, cc: 74, value: -5 }).value01, 0);
+  const noteSrc = messageToSource({ type: 'noteon', channel: 1, note: 60, velocity: 64 });
+  assert.equal(noteSrc.value01, 64 / 127);
+  assert.equal(noteSrc.value, 64 / 127);
 });
 
 test('StuckNoteGuard expires, steals the oldest note and panics cleanly', () => {

@@ -492,7 +492,7 @@ async def lifespan(_app: FastAPI):
         yield
     finally:
         task.cancel()
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(Exception, asyncio.CancelledError):
             await task
 
 

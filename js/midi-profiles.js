@@ -331,15 +331,23 @@ export function messageToSource(message) {
   if (!message || !Number.isInteger(message.channel) || message.channel < 1 || message.channel > 16) return null;
   const ch = message.channel;
   switch (message.type) {
-    case 'cc':
+    case 'cc': {
       if (!Number.isInteger(message.cc) || message.cc < 0 || message.cc > 127) return null;
-      return { type: 'cc', channel: ch, cc: message.cc, value: message.value ?? 0, key: `cc:${message.cc}@${ch}` };
+      const value = Math.max(0, Math.min(127, Number(message.value) || 0));
+      return {
+        type: 'cc', channel: ch, cc: message.cc,
+        value, value01: value / 127, key: `cc:${message.cc}@${ch}`
+      };
+    }
     case 'noteon':
     case 'noteoff': {
       if (!Number.isInteger(message.note) || message.note < 0 || message.note > 127) return null;
-      const velocity = message.velocity ?? 0;
+      const velocity = Math.max(0, Math.min(127, Number(message.velocity) || 0));
       const isOn = message.type === 'noteon' && velocity > 0;
-      return { type: isOn ? 'noteon' : 'noteoff', channel: ch, note: message.note, velocity, value: velocity / 127, key: `note:${message.note}@${ch}` };
+      return {
+        type: isOn ? 'noteon' : 'noteoff', channel: ch, note: message.note,
+        velocity, value: velocity / 127, value01: velocity / 127, key: `note:${message.note}@${ch}`
+      };
     }
     case 'pitchbend': {
       const value = Math.max(-1, Math.min(1, Number(message.value) || 0));
