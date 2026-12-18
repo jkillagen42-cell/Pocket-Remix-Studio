@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  decodePcm16, liveCapabilityNotes, liveCapabilities, liveSchedulePoint,
-  parseLiveHello, wsUrlForServer
+  decodePcm16, fetchLiveSources, httpUrlForServer, liveCapabilityNotes, liveCapabilities,
+  liveSchedulePoint, liveStreamUrl, parseLiveHello, wsUrlForServer
 } from '../../js/live-input.js';
 
 test('live capabilities reflect the iPhone user agent and secure context', () => {
@@ -46,16 +46,42 @@ test('decodePcm16 converts interleaved little-endian PCM into float channels', (
   assert.equal(decodePcm16(new ArrayBuffer(0), 2).frames, 0);
 });
 
-test('parseLiveHello validates the PC stream hello', () => {
-  const hello = parseLiveHello(JSON.stringify({
+test('parseLiveHello validates mix and four-stem hellos', () => {
+  const mix = parseLiveHello(JSON.stringify({
     type: 'hello', sampleRate: 48000, channels: 2, blockFrames: 4800, format: 's16le', source: 'tone'
   }));
-  assert.deepEqual(hello, { sampleRate: 48000, channels: 2, blockFrames: 4800, format: 's16le', source: 'tone' });
+  assert.deepEqual(mix, {
+    mode: 'mix', stems: [], sampleRate: 48000, channels: 2, totalChannels: 2, blockFrames: 4800,
+    error: '', format: 's16le', source: 'tone'
+  });
+  const stems = parseLiveHello(JSON.stringify({
+    type: 'hello', mode: 'stems', stems: ['vocals', 'drums', 'bass', 'other'], stemChannels: 2,
+    totalChannels: 8, sampleRate: 48000, blockFrames: 4800, source: 'tone'
+  }));
+  assert.equal(stems.mode, 'stems');
+  assert.equal(stems.totalChannels, 8);
+  assert.deepEqual(stems.stems, ['vocals', 'drums', 'bass', 'other']);
+  assert.equal(stems.error, '');
+  const failed = parseLiveHello('{"type":"hello","mode":"stems","stems":["vocals","drums","bass","other"],"stemChannels":2,"totalChannels":8,"sampleRate":48000,"blockFrames":4800,"error":"Demucs needed"}');
+  assert.equal(failed.error, 'Demucs needed');
   assert.throws(() => parseLiveHello('not json'), /JSON live hello/);
   assert.throws(() => parseLiveHello('{"type":"bye"}'), /not a live hello/);
   assert.throws(() => parseLiveHello('{"type":"hello","sampleRate":1,"channels":2,"blockFrames":4800}'), /sample rate/);
   assert.throws(() => parseLiveHello('{"type":"hello","sampleRate":48000,"channels":3,"blockFrames":4800}'), /mono or stereo/);
   assert.throws(() => parseLiveHello('{"type":"hello","sampleRate":48000,"channels":2,"blockFrames":4}'), /block size/);
+  assert.throws(() => parseLiveHello('{"type":"hello","mode":"stems","stems":["vocals"],"stemChannels":2,"totalChannels":8,"sampleRate":48000,"blockFrames":4800}'), /8 channels/);
+});
+
+test('decodePcm16 reads eight interleaved channels for four-stem streams', () => {
+  const frames = 2;
+  const buffer = new ArrayBuffer(frames * 8 * 2);
+  const view = new DataView(buffer);
+  for (let i = 0; i < frames * 8; i++) view.setInt16(i * 2, (i + 1) * 1000, true);
+  const decoded = decodePcm16(buffer, 8);
+  assert.equal(decoded.frames, 2);
+  assert.equal(decoded.channels.length, 8);
+  assert.equal(decoded.channels[0][0], 1000 / 32768);
+  assert.equal(decoded.channels[7][1], 16000 / 32768);
 });
 
 test('liveSchedulePoint buffers ahead and drops stale blocks instead of adding delay', () => {
@@ -84,4 +110,43 @@ test('wsUrlForServer maps servers to wss and explains HTTPS mixed content', () =
   assert.throws(() => wsUrlForServer('http://192.168.1.20:8000', { pageHttps: true }), /mixed content/);
   assert.throws(() => wsUrlForServer('', {}), /server URL/);
   assert.throws(() => wsUrlForServer('ftp://example.com'), /https:\/\/ or http:\/\//);
+});
+
+test('liveStreamUrl adds source, mode and chunk options for the PC stream', () => {
+  const mix = new URL(liveStreamUrl('https://pocket-remix.example.ts.net', { source: 'wasapi:3', pageHttps: true }));
+  assert.equal(mix.protocol, 'wss:');
+  assert.equal(mix.pathname, '/ws/live');
+  assert.equal(mix.searchParams.get('source'), 'wasapi:3');
+  assert.equal(mix.searchParams.get('mode'), 'mix');
+  assert.equal(mix.searchParams.has('segment'), false);
+  const stems = new URL(liveStreamUrl('https://pocket-remix.example.ts.net', { source: 'tone', mode: 'stems', pageHttps: true, segment: 6, overlap: 0.3 }));
+  assert.equal(stems.searchParams.get('mode'), 'stems');
+  assert.equal(stems.searchParams.get('segment'), '6');
+  assert.equal(stems.searchParams.get('overlap'), '0.3');
+  assert.equal(httpUrlForServer('https://pocket-remix.example.ts.net/path', { pageHttps: true }), 'https://pocket-remix.example.ts.net');
+  assert.throws(() => httpUrlForServer('http://192.168.1.20:8000', { pageHttps: true }), /mixed content/);
+  assert.equal(httpUrlForServer('http://localhost:8000', { pageHttps: true }), 'http://localhost:8000');
+});
+
+test('fetchLiveSources reads the PC source list with a fake fetch and reports errors', async () => {
+  let requested = '';
+  const result = await fetchLiveSources('https://pocket-remix.example.ts.net', {
+    pageHttps: true,
+    fetchImpl: async (url) => {
+      requested = url;
+      return {
+        ok: true,
+        async json() {
+          return {
+            sources: [{ id: 'tone', name: 'Test tone' }, { id: 'wasapi:1', name: 'Speakers' }, { name: 'no id' }],
+            capabilities: { notes: ['Use headphones'] }
+          };
+        }
+      };
+    }
+  });
+  assert.equal(requested, 'https://pocket-remix.example.ts.net/api/live/sources');
+  assert.deepEqual(result.sources.map((s) => s.id), ['tone', 'wasapi:1']);
+  assert.deepEqual(result.capabilities.notes, ['Use headphones']);
+  await assert.rejects(() => fetchLiveSources('https://x.example', { fetchImpl: async () => ({ ok: false, status: 503 }) }), /HTTP 503/);
 });

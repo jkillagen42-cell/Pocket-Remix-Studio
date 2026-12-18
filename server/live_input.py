@@ -25,6 +25,13 @@ from typing import Any, Iterator, Optional
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+# `live_stems` sits beside this file; tests load both modules by path.
+import sys as _sys
+from pathlib import Path as _Path
+_LIVE_DIR = str(_Path(__file__).resolve().parent)
+if _LIVE_DIR not in _sys.path:
+    _sys.path.insert(0, _LIVE_DIR)
+
 LIVE_SAMPLE_RATE = 48000
 LIVE_CHANNELS = 2
 LIVE_BLOCK_FRAMES = 4800  # 100 ms of stereo 48 kHz audio
@@ -46,6 +53,8 @@ def live_capabilities() -> dict[str, Any]:
     system = platform.system().lower()
     backends = {
         "pyaudiowpatch": _has_module("pyaudiowpatch"),
+        "demucs": _has_module("demucs"),
+        "torch": _has_module("torch"),
         "sounddevice": _has_module("sounddevice"),
         "capture_system_or_process_audio": _has_module("capture_system_or_process_audio"),
         "pactl": bool(shutil.which("pactl")),
@@ -149,11 +158,12 @@ def _iter_wasapi_loopback(device_index: int) -> Iterator[bytes]:
     try:
         info = manager.get_device_info_by_index(int(device_index))
         channels = int(info.get("maxInputChannels") or 0)
-        if channels < 2:
-            raise RuntimeError("Only stereo WASAPI loopback devices are supported by this prototype.")
+        if channels < 1:
+            raise RuntimeError("The WASAPI loopback device has no input channels.")
+        from live_stems import mono_to_stereo_pcm16
         stream = manager.open(
             format=pyaudio.paInt16,
-            channels=2,
+            channels=channels,
             rate=LIVE_SAMPLE_RATE,
             input=True,
             input_device_index=int(device_index),
@@ -165,7 +175,7 @@ def _iter_wasapi_loopback(device_index: int) -> Iterator[bytes]:
             except Exception:
                 data = stream.read(LIVE_BLOCK_FRAMES)
             if data:
-                yield data
+                yield mono_to_stereo_pcm16(data) if channels == 1 else data
     finally:
         if stream is not None:
             with contextlib.suppress(Exception):
@@ -304,7 +314,24 @@ async def stream_live(
     *,
     blocks: int = 0,
     pace: bool = True,
+    mode: str = "mix",
+    separator: str = "auto",
+    segment: float = 7.8,
+    overlap: float = 0.25,
 ) -> None:
+    if str(mode).lower() == "stems":
+        from live_stems import stream_stems
+
+        await stream_stems(
+            websocket,
+            source,
+            blocks=blocks,
+            segment=segment,
+            overlap=overlap,
+            separator_kind=separator,
+            pace=pace,
+        )
+        return
     await websocket.accept()
     await websocket.send_json(
         {
@@ -368,6 +395,17 @@ async def live_sources() -> dict[str, Any]:
     }
 
 
+@live_router.post("/api/live/benchmark")
+async def live_benchmark(
+    model: str = "htdemucs", device: str = "cuda", segment: float = 7.0, chunks: int = 2
+) -> dict[str, Any]:
+    from live_stems import benchmark_live
+
+    return await asyncio.get_running_loop().run_in_executor(
+        None, benchmark_live, model, device, segment, max(1, min(3, int(chunks or 2)))
+    )
+
+
 @live_router.websocket("/ws/live")
 async def live_ws(websocket: WebSocket) -> None:
     params = websocket.query_params
@@ -376,4 +414,21 @@ async def live_ws(websocket: WebSocket) -> None:
         blocks = max(0, int(params.get("blocks", "0") or 0))
     except (TypeError, ValueError):
         blocks = 0
-    await stream_live(websocket, source, blocks=blocks)
+    try:
+        segment = float(params.get("segment", "7.8") or 7.8)
+    except (TypeError, ValueError):
+        segment = 7.8
+    try:
+        overlap = float(params.get("overlap", "0.25") or 0.25)
+    except (TypeError, ValueError):
+        overlap = 0.25
+    await stream_live(
+        websocket,
+        source,
+        blocks=blocks,
+        mode=params.get("mode", "mix") or "mix",
+        separator=params.get("separator", "auto") or "auto",
+        segment=segment,
+        overlap=overlap,
+        pace=params.get("pace", "1") != "0",
+    )

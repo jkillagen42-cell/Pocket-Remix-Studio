@@ -25,6 +25,20 @@ def _load():
 
 live = _load()
 
+LIVE_STEMS = ROOT / "server" / "live_stems.py"
+
+
+def _load_stems():
+    spec = importlib.util.spec_from_file_location("prs_live_stems_under_test", LIVE_STEMS)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["prs_live_stems_under_test"] = module
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+stems = _load_stems()
+
 
 class FakeSocket:
     def __init__(self):
@@ -117,3 +131,60 @@ def test_fake_websocket_pacing_and_unknown_source_errors():
 
     fake2 = asyncio.run(bad())
     assert any(message.get("type") == "error" for message in fake2.jsons)
+
+
+def test_chunk_plan_mono_crossfade_and_smoke_stems():
+    plan = stems.chunk_plan(7.8, 0.25)
+    assert plan["segmentFrames"] == 374400
+    assert plan["overlapFrames"] == 93600
+    assert plan["hopFrames"] == 280800
+    assert plan["realtimeRtfBelow"] == 0.75
+    small = stems.chunk_plan(0.2, 0.25)
+    assert small["segmentFrames"] == 9600
+    assert small["overlapFrames"] == 2400
+    assert small["hopFrames"] == 7200
+    assert stems.chunk_plan(9.0, 0.25)["segmentSeconds"] == 7.8
+    mono = struct.pack("<hhh", 1000, -1000, 500)
+    assert stems.mono_to_stereo_pcm16(mono) == struct.pack("<hhhhhh", 1000, 1000, -1000, -1000, 500, 500)
+    tail = struct.pack("<8h", *([-1000] * 8)) * 2
+    head = struct.pack("<8h", *([3000] * 8)) * 2
+    blended = struct.unpack("<16h", stems.crossfade_stems_pcm16(tail, head, 2))
+    assert blended[0] == 0 and blended[8] == 2000 and blended[15] == 2000
+    stereo_block = live.tone_block(0, 480, 48000)
+    out = stems.smoke_separate_pcm16(stereo_block)
+    assert len(out) == 480 * 16
+    assert out == stems.smoke_separate_pcm16(stereo_block)
+    assert any(abs(v) > 0 for v in struct.unpack(f"<{480 * 8}h", out))
+
+
+def test_stems_websocket_streams_eight_channel_blocks():
+    app = FastAPI()
+    app.include_router(live.live_router)
+    with TestClient(app) as client:
+        with client.websocket_connect(
+            "/ws/live?source=tone&mode=stems&separator=smoke&segment=0.2&overlap=0.25&blocks=2"
+        ) as websocket:
+            hello = websocket.receive_json()
+            assert hello["mode"] == "stems"
+            assert hello["stems"] == ["vocals", "drums", "bass", "other"]
+            assert hello["totalChannels"] == 8
+            assert hello["separator"] == "smoke"
+            assert hello["blockFrames"] == 4800
+            first = websocket.receive_bytes()
+            second = websocket.receive_bytes()
+            assert len(first) == 4800 * 16
+            assert len(second) == 4800 * 16
+            assert any(abs(v) > 0 for v in struct.unpack(f"<{4800 * 8}h", first))
+
+
+def test_live_benchmark_endpoint_reports_availability_without_torch():
+    app = FastAPI()
+    app.include_router(live.live_router)
+    with TestClient(app) as client:
+        res = client.post("/api/live/benchmark?chunks=1&segment=7")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["plan"]["hopSeconds"] == 5.25
+        assert body["plan"]["realtimeRtfBelow"] == 0.75
+        if not body["available"]:
+            assert isinstance(body.get("error"), str) and body["error"]
