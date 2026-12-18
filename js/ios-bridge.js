@@ -1,8 +1,8 @@
 /**
  * Optional bridge to the native iOS WKWebView shell. In a normal browser/PWA
  * every function degrades cleanly; native surfaces (Core MIDI, Now Playing,
- * remote commands and named Files exports) are used only when the shell
- * injects window.prsNative / window.prsNativeMidi at document start.
+ * remote commands, named Files exports and the Share sheet) are used only when
+ * the shell injects window.prsNative / window.prsNativeMidi at document start.
  */
 function nativeHost() {
   if (typeof window === 'undefined') return null;
@@ -47,6 +47,59 @@ export function iosBeginDownload(filename) {
   const host = nativeHost();
   if (!host || typeof host.beginDownload !== 'function') return;
   try { host.beginDownload(String(filename || 'pocket-remix-export')); } catch (_) { /* ignore */ }
+}
+
+export function iosCanShare() {
+  const host = nativeHost();
+  return Boolean(host && typeof host.shareFile === 'function');
+}
+
+const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function bytesToBase64(bytes) {
+  const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+  if (typeof btoa === 'function') {
+    try {
+      let binary = '';
+      const chunk = 0x2000;
+      for (let i = 0; i < data.length; i += chunk) {
+        binary += String.fromCharCode.apply(null, data.subarray(i, i + chunk));
+      }
+      return btoa(binary);
+    } catch (_) { /* fall through to the manual encoder */ }
+  }
+  const parts = [];
+  for (let i = 0; i < data.length; i += 3) {
+    const b0 = data[i];
+    const has1 = i + 1 < data.length;
+    const has2 = i + 2 < data.length;
+    const b1 = has1 ? data[i + 1] : 0;
+    const b2 = has2 ? data[i + 2] : 0;
+    parts.push(
+      BASE64_CHARS[b0 >> 2] +
+      BASE64_CHARS[((b0 & 3) << 4) | (b1 >> 4)] +
+      (has1 ? BASE64_CHARS[((b1 & 15) << 2) | (b2 >> 6)] : '=') +
+      (has2 ? BASE64_CHARS[b2 & 63] : '=')
+    );
+  }
+  return parts.join('');
+}
+
+/** Send a Blob to the native shell so it opens the iOS system Share sheet. */
+export async function iosShareBlob(blob, filename, opts = {}) {
+  const host = nativeHost();
+  if (!host || typeof host.shareFile !== 'function' || !blob) return false;
+  let bytes;
+  try {
+    bytes = new Uint8Array(await blob.arrayBuffer());
+  } catch (_) { return false; }
+  if (!bytes.length) return false;
+  const payload = {
+    filename: String(filename || 'pocket-remix-share'),
+    mime: String(opts.mime || blob.type || 'application/octet-stream'),
+    data: bytesToBase64(bytes)
+  };
+  try { return host.shareFile(payload) !== false; } catch (_) { return false; }
 }
 
 export function hasNativeMidi() {

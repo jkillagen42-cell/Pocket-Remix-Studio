@@ -36,7 +36,7 @@ import {
   hashBytes, hashBlob, chooseAudioMime, fileExtForMime, deepClone
 } from './ui-utils.js';
 import {
-  isIosNative, iosGetInfo, iosSetNowPlaying, iosOnRemoteCommand
+  isIosNative, iosGetInfo, iosSetNowPlaying, iosOnRemoteCommand, iosCanShare, iosShareBlob
 } from './ios-bridge.js';
 
 const TARGETS = ['mix', ...STEM_KEYS];
@@ -3630,14 +3630,21 @@ function buildProjectFile() {
   };
 }
 
-function exportProjectFile() {
+async function exportProjectFile() {
   try {
     const project = buildProjectFile();
     const blob = new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' });
     const slug = slugify(state.currentTrack?.name || 'pocket-remix') || 'pocket-remix';
     const date = new Date().toISOString().slice(0, 10);
-    downloadBlob(blob, `pocket-remix-${slug}-${date}.prs.json`);
-    toast('Project exported as a portable .prs.json file', 'ok', 3200);
+    const filename = `pocket-remix-${slug}-${date}.prs.json`;
+    if (iosCanShare()) {
+      const shared = await iosShareBlob(blob, filename, { mime: 'application/json' });
+      if (!shared) throw new Error('The native Share sheet could not open that file.');
+      toast('Project ready to share as a portable .prs.json file', 'ok', 3200);
+    } else {
+      downloadBlob(blob, filename);
+      toast('Project exported as a portable .prs.json file', 'ok', 3200);
+    }
   } catch (err) {
     toast(`Could not export the project: ${err.message || err}`, 'error', 5000);
   }
@@ -3901,7 +3908,23 @@ function slugify(str) {
   return String(str || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 42);
 }
 
+function refreshShareLabels() {
+  if (dom.btnProjectExport) dom.btnProjectExport.textContent = iosCanShare() ? 'Share Project' : 'Export Project';
+}
+
+async function shareLatestTake(take) {
+  if (!take || !take.blob) return;
+  if (!iosCanShare()) { downloadBlob(take.blob, take.filename); return; }
+  try {
+    const shared = await iosShareBlob(take.blob, take.filename, { mime: take.mime });
+    if (!shared) throw new Error('The native Share sheet could not open that file.');
+  } catch (err) {
+    toast(err.message || 'Could not share that audio file.', 'error', 5200);
+  }
+}
+
 function renderLatestTake() {
+  refreshShareLabels();
   const wrap = dom.recordingResult;
   if (!wrap) return;
   wrap.innerHTML = '';
@@ -3922,8 +3945,13 @@ function renderLatestTake() {
   audio.controls = true; audio.preload = 'metadata'; audio.src = take.url;
   wrap.appendChild(audio);
   const row = document.createElement('div'); row.className = 'button-row';
-  const dl = document.createElement('button'); dl.type = 'button'; dl.className = 'primary-btn'; dl.textContent = 'Download audio file';
-  dl.addEventListener('click', () => downloadBlob(take.blob, take.filename));
+  const canShare = iosCanShare();
+  const dl = document.createElement('button'); dl.type = 'button'; dl.className = 'primary-btn';
+  dl.textContent = canShare ? 'Share audio file' : 'Download audio file';
+  dl.addEventListener('click', () => {
+    if (iosCanShare()) shareLatestTake(take);
+    else downloadBlob(take.blob, take.filename);
+  });
   row.appendChild(dl);
   wrap.appendChild(row);
 }
@@ -3942,7 +3970,10 @@ function presentTake(blob, info = {}) {
     duration: info.duration || 0
   };
   renderLatestTake();
-  const msg = kind === 'export' ? 'WAV export ready. Tap Download in Sessions.' : 'Live take captured. Open Sessions to download.';
+  const canShare = iosCanShare();
+  const msg = kind === 'export'
+    ? `WAV export ready. Tap ${canShare ? 'Share' : 'Download'} in Sessions.`
+    : (canShare ? 'Live take captured. Open Sessions to share.' : 'Live take captured. Open Sessions to download.');
   dom.recordStatus.textContent = msg;
   dom.recordStatus2.textContent = msg;
 }
@@ -4067,7 +4098,7 @@ async function exportWavFromUI() {
       filename: `pocket-remix-${slug}-mix-${Date.now()}.wav`, mime: 'audio/wav', ext: 'wav'
     });
     switchView('sessions');
-    toast('WAV export ready. Tap Download in Sessions.', 'ok', 4200);
+    toast(`WAV export ready. Tap ${iosCanShare() ? 'Share' : 'Download'} in Sessions.`, 'ok', 4200);
   } catch (err) {
     clearInterval(timer);
     hideProcessing();
@@ -5912,7 +5943,7 @@ async function setupDesktopBridge() {
       dom.desktopInfoLine.textContent = `Desktop app ${desktopInfo.appVersion || ''} · ${platform} ${desktopInfo.arch || ''} · Electron ${desktopInfo.versions?.electron || ''} · secure local prs:// protocol. One-click neural server management and OS sound settings are available.`;
     } else if (iosNative) {
       const info = iosGetInfo();
-      dom.desktopInfoLine.textContent = `Native iOS shell ${info.appVersion || ''} · SwiftUI/WKWebView host with AVAudioSession background playback, Files exports, Now Playing and native Core MIDI fallback. Desktop one-click neural server setup stays in the Windows/Linux app; connect this iPhone to your PC server URL in Music.`;
+      dom.desktopInfoLine.textContent = `Native iOS shell ${info.appVersion || ''} · SwiftUI/WKWebView host with AVAudioSession background playback, Files exports and Share sheet, Now Playing and native Core MIDI fallback. Desktop one-click neural server setup stays in the Windows/Linux app; connect this iPhone to your PC server URL in Music.`;
     } else {
       dom.desktopInfoLine.textContent = 'Browser/PWA mode. Desktop-only tools (one-click neural server install/start, server log, OS sound settings) are available in the Windows and Linux desktop app; the MIDI engine and virtual surface work here unchanged.';
     }

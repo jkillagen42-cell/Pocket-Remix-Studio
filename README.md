@@ -48,7 +48,7 @@ Connect a Nektar **Impact LX25+** over USB (Pad Map 1; hardware Presets 1/4/5 ar
 - **Virtual LX25+ surface**: 6 transport buttons, 8 pads, 25 chromatic keys, 8 knobs, fader, pitch bend, mod wheel and footswitch using the same simulated MIDI path as hardware, so everything can be tested without a controller.
 - **Chromatic sampler**: first captured sample pitched from C4, or a built-in three-oscillator synth; 12 voices with oldest-voice stealing, velocity, vibrato and ±2 semitone pitch bend.
 - **Desktop workstation**: Windows 11 x64 installer/portable, Linux AppImage/deb, secure local protocol, Web MIDI permissions, background audio, one-click local server install/start/stop with log, OS sound-settings shortcut, detected audio outputs, fullscreen. Audio follows the OS default route (Voicemeeter on Windows, PipeWire/PulseAudio/ALSA on Linux); no ASIO/Voicemeeter API or fake loopback.
-- **Native iOS shell** (`ios/`): SwiftUI/WKWebView wrapper for the PWA with AVAudioSession `.playback` background audio and interruption handling, WKDownload Files exports (named takes/exports under Documents/Exports), Now Playing metadata and Lock Screen/Control Centre Play/Pause/Toggle/Stop/seek, and a native Core MIDI fallback feeding the existing MIDI engine when Web MIDI is insufficient. Built from source in Xcode; no IPA/TestFlight packaging or device validation yet.
+- **Native iOS shell** (`ios/`): SwiftUI/WKWebView wrapper for the PWA with AVAudioSession `.playback` background audio and interruption handling, WKDownload Files exports (named takes/exports under Documents/Exports), a native Share sheet for WAV takes, WAV bounces and `.prs.json` project files from Sessions, Now Playing metadata and Lock Screen/Control Centre Play/Pause/Toggle/Stop/seek, and a native Core MIDI fallback feeding the existing MIDI engine when Web MIDI is insufficient. Built from source in Xcode; no IPA/TestFlight packaging or device validation yet.
 - **Multi-song projects & scene chains**: Sessions → Project songs & scenes keeps an ordered set of songs, each with its own track reference, mixer/FX, quantize, loop, cues, pad banks and up to 32 named scene snapshots. Switch songs and launch/reorder scenes from the UI or new Project MIDI mappings (`project.nextSong`, `project.song:0–7`, `scene.next`, `scene.launch:0–7`); the live project auto-saves on-device. Song audio stays in the Offline Library or local server.
 - **Portable project files & undo/redo**: `.prs.json` v3 export/import of the multi-song project + scene chains, saved sessions, preferences and MIDI profiles/settings (audio is not embedded; `stemCache` hints travel with songs and v2 single-song files still import), Redo beside Undo, and continuous MIDI knob/fader gestures grouped into one undo step.
 - **Four-stem mixing console**: Vocals, Drums, Bass and Other with large touch faders, mute, solo, post-fader animated meters, interactive waveform, play/pause/seek/restart, master fader and master meter.
@@ -136,6 +136,7 @@ No client secret is stored. OAuth uses Authorization Code + PKCE in the browser.
 | MIDI engine, LX25+ profiles, Learn, sampler, virtual surface | Code complete; automated tests | Node unit tests (`npm run test:midi`) and headless browser E2E in CI. No physical LX25+ hardware testing; transport CC defaults may need Learn. |
 | Windows 11 / Linux desktop packages | CI build; needs hands-on run | Electron shell, NSIS/portable/AppImage/deb targets and workflows added. Not launched/auditioned on the target Ryzen PCs; unsigned builds. |
 | Native iOS shell (background audio, Files, Now Playing, Core MIDI fallback) | Source complete; macOS CI simulator compile; needs iPhone/Xcode validation | SwiftUI/WKWebView app in `ios/` serves the bundled PWA from `prs://app/index.html`. AVAudioSession `.playback` + audio background mode, WKDownload Files exports, Now Playing/remote commands and Core MIDI fallback are implemented; Node/E2E use a mocked host. **Not yet run in Xcode/a simulator/on a physical iPhone here**; no IPA/TestFlight/App Store packaging; no AppIcon image set yet. |
+| Native iOS Share sheet for WAV takes/bounces and `.prs.json` | Bridge complete; automated with a mocked native host; needs iPhone validation | Sessions labels the Latest take / Project file buttons **Share audio file** / **Share Project** only when `window.prsNative.shareFile` is reported, sends base64 in chunks through `shareBegin`/`shareChunk`/`shareEnd`, and Swift writes a temp file then presents `UIActivityViewController`. PWA/desktop keep **Download audio file** / **Export Project** via `downloadBlob`. Real Share sheet presentation, temp-file write, large-file chunking and live MediaRecorder take sharing remain manual checks. |
 | One-click local server install/start/stop (desktop) | Code complete; needs first-run check | Copies bundled server to user data, streams install logs, starts `127.0.0.1:8000`. Python 3.10–3.12 + FFmpeg are separate prerequisites; PyTorch/Demucs download on first install. |
 | Python server API tests | Automated | `pytest tests/server` covers health, library listing/streaming, traversal protection, CORS, missing-Demucs paths and stem-cache listing/delete/clear with seeded cache folders, without requiring PyTorch/Demucs. |
 | In-browser neural separation | Not bundled | Feasible via ONNX/WASM but heavy for iPhone 11 (see docs/RESEARCH.md). Use the server instead. |
@@ -173,7 +174,7 @@ js/midi-profiles.js        LX25+ presets, profiles, Learn, stuck-note guard
 js/midi-engine.js          Web MIDI access, monitoring, dispatch, profiles
 js/midi-sampler.js         chromatic Web Audio sampler/synth voices
 js/desktop-bridge.js       browser/Electron bridge (window.prsDesktop)
-js/ios-bridge.js           optional iOS shell bridge, Core MIDI shim, MIDI packet parser
+js/ios-bridge.js           optional iOS shell bridge, Share sheet/Core MIDI shims, MIDI packet parser
 ios/                        SwiftUI/WKWebView iOS shell (Xcode project, Swift, Info.plist, README)
 desktop/main.js            Electron shell: prs:// protocol, MIDI permissions, server manager
 desktop/preload.js         secure preload bridge
@@ -182,7 +183,7 @@ server/main.py             optional FastAPI + Demucs server
 server/README.md           local server setup, API and troubleshooting
 docs/MIDI_GUIDE.md         LX25+ mapping, profiles, Learn, panic and desktop routing
 docs/HARDWARE_COMPATIBILITY.md  target-PC, audio-stack and controller compatibility report
-docs/RELEASE_NOTES.md      v2.6.0 and earlier changes, verification and limits
+docs/RELEASE_NOTES.md      v2.7.0 and earlier changes, verification and limits
 docs/RESEARCH.md             technical research, sources and trade-offs
 docs/PROJECT_STATUS.md       verified progress, known issues, unfinished checks, code map
 docs/TESTING.md              browser tests, manual iPhone checklist and server checks
@@ -190,9 +191,9 @@ ROADMAP.md                    next milestones and platform boundaries
 tests/index.html              browser-run automated tests (open /tests/ on the same origin)
 tests/run-tests.js            helper, BPM, demo, instant-split and FX-rack checks
 tests/node/midi-profiles.test.mjs  Node unit tests for MIDI routing/profiles/Learn/guard
-tests/node/ios-bridge.test.mjs     Node unit tests for the iOS bridge/Core MIDI shim and packet parsing
+tests/node/ios-bridge.test.mjs     Node unit tests for the iOS bridge/Share sheet/Core MIDI shim and packet parsing
 tests/node/cache-utils.test.mjs    Node unit tests for cache hash/reference/merge/search/filter/sort helpers
-tests/e2e/run-e2e.mjs        headless Chromium E2E for DSP + desktop/MIDI + mocked iOS shell + stem-cache flows
+tests/e2e/run-e2e.mjs        headless Chromium E2E for DSP + desktop/MIDI + mocked iOS shell/Share sheet + stem-cache flows
 tests/server/test_server.py  Python API tests for the optional local server
 .github/workflows/ci.yml     CI: unit tests, E2E, server tests, Linux/Windows builds, iOS simulator compile
 .github/workflows/release.yml  test + desktop builds and versioned GitHub Release assets

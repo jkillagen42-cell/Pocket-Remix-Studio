@@ -39,13 +39,20 @@ final class DownloadNameQueue {
 }
 
 /// Handles the general prsNative script messages: Now Playing updates,
-/// AVAudioSession activation and download filename hints. It also injects the
-/// remote-command invoker used by Now PlayingController.
+/// AVAudioSession activation, download filename hints, Share sheet payloads
+/// and the remote-command invoker used by NowPlayingController.
 final class NativeBridge: NSObject, WKScriptMessageHandler {
+    private struct PendingShare {
+        let filename: String
+        var data: Data
+    }
+
     weak var webView: WKWebView?
+    var presentShare: ((URL) -> Void)?
     private let audioSession: AudioSessionController
     private let nowPlaying: NowPlayingController
     private let downloadNames: DownloadNameQueue
+    private var pendingShares: [String: PendingShare] = [:]
 
     init(audioSession: AudioSessionController, nowPlaying: NowPlayingController, downloadNames: DownloadNameQueue) {
         self.audioSession = audioSession
@@ -83,6 +90,42 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
             }
         } else if type == "download" {
             downloadNames.push(body["filename"] as? String ?? "")
+        } else if type == "shareBegin" {
+            let id = body["id"] as? String ?? ""
+            guard !id.isEmpty else { return }
+            let filename = ExportNameSanitizer.clean(body["filename"] as? String ?? "")
+            pendingShares[id] = PendingShare(filename: filename, data: Data())
+        } else if type == "shareChunk" {
+            let id = body["id"] as? String ?? ""
+            guard !id.isEmpty, let encoded = body["data"] as? String,
+                  let chunk = Data(base64Encoded: encoded, options: .ignoreUnknownCharacters),
+                  var pending = pendingShares[id] else { return }
+            pending.data.append(chunk)
+            pendingShares[id] = pending
+        } else if type == "shareEnd" {
+            let id = body["id"] as? String ?? ""
+            guard !id.isEmpty, let pending = pendingShares.removeValue(forKey: id), !pending.data.isEmpty else { return }
+            presentSharedFile(named: pending.filename, data: pending.data)
+        } else if type == "shareCancel" {
+            let id = body["id"] as? String ?? ""
+            if !id.isEmpty { pendingShares.removeValue(forKey: id) }
+        }
+    }
+
+    private func presentSharedFile(named rawName: String, data: Data) {
+        let name = rawName.isEmpty ? "Pocket Remix Share" : rawName
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Pocket Remix Share", isDirectory: true)
+        let url = folder.appendingPathComponent(name)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                let fm = FileManager.default
+                try? fm.removeItem(at: folder)
+                try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                try data.write(to: url, options: .atomic)
+                DispatchQueue.main.async { self?.presentShare?(url) }
+            } catch {
+                // If the temporary file cannot be written there is nothing to present.
+            }
         }
     }
 

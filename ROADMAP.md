@@ -1,6 +1,6 @@
 # Pocket Remix Studio — Roadmap
 
-Current release: **v2.6.0 — Music library and cache search/filters**. The original v1.0 iPhone PWA scope remains implemented. See [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md), [docs/MIDI_GUIDE.md](docs/MIDI_GUIDE.md) and [docs/HARDWARE_COMPATIBILITY.md](docs/HARDWARE_COMPATIBILITY.md).
+Current release: **v2.7.0 — native iOS Share sheet for takes and exports**. The original v1.0 iPhone PWA scope remains implemented. See [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md), [docs/MIDI_GUIDE.md](docs/MIDI_GUIDE.md) and [docs/HARDWARE_COMPATIBILITY.md](docs/HARDWARE_COMPATIBILITY.md).
 
 This roadmap covers work that builds naturally on the shipped app. Bugs, failed checks and unverified hardware live in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 
@@ -12,6 +12,7 @@ This roadmap covers work that builds naturally on the shipped app. Bugs, failed 
 - **v2.4.0** — native SwiftUI/WKWebView iOS shell: AVAudioSession background audio, WKDownload Files exports, Now Playing/Lock Screen controls, interruption handling and native Core MIDI fallback; macOS CI simulator compile.
 - **v2.5.0** — Music → Stem cache panel with offline audio/server stem/total sizes, hash- and prefix-linked per-song rows, saved-session/project/loaded-track reference warnings, per-row Delete and Clear all cached stems; server `GET/DELETE /api/cache` and `DELETE /api/cache/{id}` plus `hash`/`hash_prefix` hints; session/project `stemCache` links stay intact after cleanup.
 - **v2.6.0** — search fields above the Offline Library, Server Music Library and Stem cache rows (song name, filename/path, hash prefix), Stem cache filter chips for All / Offline only / Server only / Both / Referenced, and a Largest first sort toggle, with view-only `N of M` counts and empty states.
+- **v2.7.0** — native iOS Share sheet through the shell bridge for live WAV takes, WAV bounces and `.prs.json` project files from Sessions: `iosCanShare()`/`iosShareBlob()` send chunked base64 payloads to Swift, which reassembles a temp file and presents `UIActivityViewController`; PWA/desktop keep **Download audio file** / **Export Project** and the existing download path.
 
 ## Shipped in v2.0.0
 
@@ -34,7 +35,6 @@ This roadmap covers work that builds naturally on the shipped app. Bugs, failed 
 Goal: finish and validate the native shell without changing the stem engine. The v2.4.0 shell already wraps the PWA with AVAudioSession background playback, Files exports, Now Playing/Lock Screen controls, interruption handling and Core MIDI fallback; remaining work is device validation and distribution polish.
 
 - Validate the v2.4.0 shell on macOS/Xcode, an iPhone Simulator and a physical iPhone 11: lock-screen/background playback, Now Playing/remote commands, Files app exports, interruptions/Siri and Core MIDI with the LX25+ over a USB adapter (see `ios/README.md`).
-- Add an in-app Share sheet for WAV bounces and live takes (in addition to the Files/Exports folder and Files app sharing already provided).
 - Add an optional iOS Live Activity for the active remix session alongside the shipped Now Playing integration.
 - Add a signing/TestFlight/App Store workflow and a 1024 px marketing icon; current target is source-only and has no AppIcon image set yet.
 

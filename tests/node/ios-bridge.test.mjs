@@ -2,16 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   isIosNative, iosGetInfo, iosOnRemoteCommand, iosSetNowPlaying, iosBeginDownload,
-  hasNativeMidi, parseMidiPacket, createNativeMidiAccess
+  iosCanShare, iosShareBlob, hasNativeMidi, parseMidiPacket, createNativeMidiAccess
 } from '../../js/ios-bridge.js';
 import { MidiController } from '../../js/midi-engine.js';
 
-test('iOS bridge degrades cleanly without a shell and splits MIDI packets', () => {
+test('iOS bridge degrades cleanly without a shell and splits MIDI packets', async () => {
   assert.equal(isIosNative(), false);
   assert.equal(hasNativeMidi(), false);
+  assert.equal(iosCanShare(), false);
   assert.equal(iosGetInfo().native, false);
   iosSetNowPlaying({ active: true });
   iosBeginDownload('export.wav');
+  assert.equal(await iosShareBlob(new Blob([new Uint8Array([1, 2, 3])]), 'take.wav'), false);
   const stop = iosOnRemoteCommand(() => {});
   stop();
 
@@ -40,6 +42,7 @@ test('native Core MIDI shim backs MidiController when Web MIDI is unavailable', 
   const remoteEvents = [];
   const nowPlaying = [];
   const downloads = [];
+  const shares = [];
   let remoteHandler = null;
   let ports = {
     inputs: [{ id: 'coremidi:in:1', name: 'Impact LX25+', manufacturer: 'Nektar', state: 'connected', connection: 'open' }],
@@ -48,10 +51,11 @@ test('native Core MIDI shim backs MidiController when Web MIDI is unavailable', 
   const host = {
     isNative: true,
     bridgeVersion: 1,
-    appVersion: '2.4.0',
+    appVersion: '2.7.0',
     onRemoteCommand(handler) { remoteHandler = handler; return () => { remoteHandler = null; }; },
     setNowPlaying(info) { nowPlaying.push(info); },
-    beginDownload(name) { downloads.push(name); }
+    beginDownload(name) { downloads.push(name); },
+    shareFile(payload) { shares.push(payload); return true; }
   };
   const midiHost = {
     available: true,
@@ -78,8 +82,9 @@ test('native Core MIDI shim backs MidiController when Web MIDI is unavailable', 
 
   try {
     assert.equal(isIosNative(), true);
-    assert.equal(iosGetInfo().appVersion, '2.4.0');
+    assert.equal(iosGetInfo().appVersion, '2.7.0');
     assert.equal(hasNativeMidi(), true);
+    assert.equal(iosCanShare(), true);
 
     const stopRemote = iosOnRemoteCommand((command, value) => remoteEvents.push({ command, value }));
     remoteHandler('seek', 5);
@@ -151,6 +156,21 @@ test('native Core MIDI shim backs MidiController when Web MIDI is unavailable', 
     controller.refreshFeedback(true);
     assert.ok(sent.some((entry) => entry.outputId === 'coremidi:out:2' && entry.bytes[0] === 0x92 && entry.bytes[1] === 36 && entry.bytes[2] === 127),
       'MIDI Out feedback is forwarded to the native Core MIDI output');
+
+    const wavBytes = Uint8Array.from({ length: 7000 }, (_, i) => (i * 37) % 256);
+    const wavBlob = new Blob([wavBytes], { type: 'audio/wav' });
+    assert.equal(await iosShareBlob(wavBlob, 'pocket-remix-take.wav', { mime: 'audio/wav' }), true);
+    assert.equal(shares.length, 1);
+    assert.equal(shares[0].filename, 'pocket-remix-take.wav');
+    assert.equal(shares[0].mime, 'audio/wav');
+    assert.equal(shares[0].data, Buffer.from(wavBytes).toString('base64'));
+    assert.deepEqual(Array.from(Buffer.from(shares[0].data, 'base64')), Array.from(wavBytes));
+
+    host.shareFile = () => false;
+    assert.equal(await iosShareBlob(wavBlob, 'x.wav'), false);
+    delete host.shareFile;
+    assert.equal(iosCanShare(), false);
+    assert.equal(await iosShareBlob(wavBlob, 'x.wav'), false);
   } finally {
     if (controller) controller.dispose();
     if (previousWindow === undefined) delete globalThis.window; else globalThis.window = previousWindow;

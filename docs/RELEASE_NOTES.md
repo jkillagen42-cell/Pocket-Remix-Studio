@@ -1,3 +1,20 @@
+# Pocket Remix Studio v2.7.0 — Release Notes
+
+This release adds a native iOS Share sheet action through the shell bridge so WAV takes, WAV bounces and `.prs.json` project files open the system Share sheet directly from Sessions, while the PWA and desktop keep their existing download/export behavior.
+
+## What’s new
+
+- **Native Share sheet bridge**: `js/ios-bridge.js` exposes `iosCanShare()` (true only when the injected shell reports a `shareFile` method) and `iosShareBlob()`, which base64-encodes the file and sends its filename, MIME type and data to `window.prsNative.shareFile`. The injected `PRSNativeBridge.js` forwards the payload to Swift in 384K-character `shareBegin` / `shareChunk` / `shareEnd` messages (with `shareCancel` cleanup), so multi-megabyte WAVs do not arrive as one huge `WKScriptMessage`. `NativeBridge.swift` reassembles the chunks, writes a sanitized temp file under the app’s temporary `Pocket Remix Share` folder, and `WebAppHost.swift` presents `UIActivityViewController` from the top view controller (anchored for iPad popover).
+- **Sessions integration**: the Latest take button (live takes and WAV bounces) and the Project file button are labeled **Share audio file** and **Share Project** only when the native bridge reports sharing is available; tapping them opens the system Share sheet with the same filename, MIME type and file content. Status messages and toasts say “Share” in the native shell. The project file still contains the `.prs.json` v3 project, sessions, preferences and MIDI data.
+- **PWA and desktop unchanged**: without `prsNative.shareFile`, the buttons keep the **Download audio file** and **Export Project** labels, and `downloadBlob` / WKDownload filename hints behave exactly as before. MIDI config export is untouched.
+
+## Verification and limits
+
+- **New tests**: Node tests cover `iosCanShare()` (browser, native host with and without `shareFile`, host returning false) and `iosShareBlob()` chunked base64 payload round-trip for a 7,000-byte WAV (filename, MIME type and decoded bytes). Chromium E2E adds a mocked native-shell check for **Share Project** (valid `.prs.json` v3 payload decoded from the shared base64, no download hint) and a WAV bounce export → **Share audio file** (RIFF/WAVE header, size, no download hint); the non-native page keeps **Export Project** and downloads a real `.prs.json` via Playwright. CI compiles the Swift target for the iOS Simulator.
+- **Not run here**: no Mac/Xcode/simulator/iPhone run was available, so the real `UIActivityViewController` presentation, temp-file write, chunked `shareBegin` / `shareChunk` / `shareEnd` delivery for large files, iPad popover anchoring, share-sheet cancel/completion and sharing a live MediaRecorder take (same button path as WAV bounces) still need the manual checklist in `ios/README.md`. Desktop binaries remain unsigned/unrun on target PCs, physical LX25+ and Spotify account checks remain pending, and all v2.6.0/v2.5.0/v2.4.0/v2.3.0/v2.2.0/v2.1.0/v2.0.0 limits remain.
+
+---
+
 # Pocket Remix Studio v2.6.0 — Release Notes
 
 This release adds search and filters to the Music library and stem cache, making it quick to find a song, filename or hash prefix and to track down the largest caches.

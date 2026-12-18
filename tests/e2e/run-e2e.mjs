@@ -676,6 +676,24 @@ try {
   check(multiSong.finalState.savedSongs === 2 && multiSong.finalState.savedActive === 'song-a',
     'Live multi-song project was not persisted to localStorage');
 
+  // Non-native PWA/desktop export keeps the existing download behavior and label.
+  const nonNativeLabels = await page.evaluate(() => ({
+    project: document.getElementById('btnProjectExport')?.textContent || '',
+    canShare: typeof window.prsNative?.shareFile === 'function'
+  }));
+  check(nonNativeLabels.project === 'Export Project' && !nonNativeLabels.canShare,
+    `PWA/desktop Export Project label changed: ${JSON.stringify(nonNativeLabels)}`);
+  const [projectDownload] = await Promise.all([
+    page.waitForEvent('download', { timeout: 10000 }),
+    page.evaluate(() => { document.getElementById('btnProjectExport')?.click(); })
+  ]);
+  const downloadedPath = await projectDownload.path();
+  const downloadedProject = JSON.parse(fs.readFileSync(downloadedPath, 'utf8'));
+  check(/^pocket-remix-.*\.prs\.json$/.test(projectDownload.suggestedFilename()) &&
+    downloadedProject.format === 'prs-project' && downloadedProject.version === 3 &&
+    downloadedProject.project?.songs?.length === 2,
+    `PWA project export download failed: ${projectDownload.suggestedFilename()}`);
+
   // Persistence across reload: localStorage restores the edited MIDI profile/action/settings and live project.
   pageErrors.length = 0;
   await page.reload({ waitUntil: 'domcontentloaded' });
@@ -1062,7 +1080,7 @@ try {
   await midiContext.close();
   console.log('   PASS — mock Impact LX25+ detection, hardware-path pad/note routing, disconnect panic, reconnect, CC 120, soft takeover on knob/fader and all relative encoder modes.');
 
-  console.log('5/6 Native iOS shell bridge: Core MIDI fallback, Now Playing, remote commands, Files exports…');
+  console.log('5/6 Native iOS shell bridge: Core MIDI fallback, Now Playing, remote commands, Share sheet, Files exports…');
   const iosContext = await browser.newContext({
     viewport: { width: 390, height: 844 },
     serviceWorkers: 'block'
@@ -1075,6 +1093,7 @@ try {
       remoteHandler: null,
       nowPlaying: [],
       downloads: [],
+      shares: [],
       midiSent: [],
       midiPorts: {
         inputs: [{ id: 'coremidi:in:1', name: 'Impact LX25+', manufacturer: 'Nektar', state: 'connected', connection: 'open' }],
@@ -1086,9 +1105,10 @@ try {
       isNative: true,
       platform: 'ios',
       bridgeVersion: 1,
-      appVersion: '2.5.0',
+      appVersion: '2.7.0',
       setNowPlaying(info) { state.nowPlaying.push(info || {}); },
       beginDownload(filename) { state.downloads.push(String(filename || '')); },
+      shareFile(payload) { state.shares.push(payload || {}); return true; },
       onRemoteCommand(handler) {
         state.remoteHandler = handler;
         return () => { if (state.remoteHandler === handler) state.remoteHandler = null; };
@@ -1140,10 +1160,14 @@ try {
       lx25: snap.lx25Detected,
       nowPlaying,
       desktopPill: document.getElementById('desktopServerPill')?.textContent || '',
-      desktopInfo: document.getElementById('desktopInfoLine')?.textContent || ''
+      desktopInfo: document.getElementById('desktopInfoLine')?.textContent || '',
+      projectExportLabel: document.getElementById('btnProjectExport')?.textContent || '',
+      canShare: typeof window.prsNative?.shareFile === 'function'
     };
   });
-  check(iosInitial.native && iosInitial.appVersion === '2.5.0', 'Native iOS bridge was not detected');
+  check(iosInitial.native && iosInitial.appVersion === '2.7.0', 'Native iOS bridge was not detected');
+  check(iosInitial.canShare && iosInitial.projectExportLabel === 'Share Project',
+    `Native Share sheet was not reported: ${JSON.stringify({ canShare: iosInitial.canShare, label: iosInitial.projectExportLabel })}`);
   check(iosInitial.backend === 'coremidi' && iosInitial.nativeBackend, `MIDI did not fall back to native Core MIDI: ${iosInitial.backend}`);
   check(iosInitial.supported && iosInitial.connected && iosInitial.selectedInputId === 'coremidi:in:1', 'Native Core MIDI input was not auto-connected');
   check(iosInitial.selectedInputName === 'Impact LX25+' && iosInitial.lx25, `Native LX25+ input was not detected: ${iosInitial.selectedInputName}`);
@@ -1219,21 +1243,109 @@ try {
 
   await iosPage.click('.tab-btn[data-view="sessions"]');
   await iosPage.waitForSelector('#view-sessions.active');
-  const iosDownload = await iosPage.evaluate(async () => {
+  const iosProjectShare = await iosPage.evaluate(async () => {
     const native = window.__iosNative;
-    const before = native.downloads.length;
+    const waitFor = async (fn, ms = 4000) => {
+      const start = Date.now();
+      while (Date.now() - start < ms) {
+        try { if (fn()) return true; } catch (_) { /* keep waiting */ }
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      }
+      return false;
+    };
+    const wait = await waitFor(() => /Share Project/.test(document.getElementById('btnProjectExport')?.textContent || ''));
+    const beforeShares = native.shares.length;
+    const beforeDownloads = native.downloads.length;
     document.getElementById('btnProjectExport')?.click();
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    return { downloads: native.downloads.slice(before) };
+    const shared = await waitFor(() => native.shares.length > beforeShares);
+    const payload = native.shares[native.shares.length - 1] || {};
+    let project = null;
+    try {
+      const binary = atob(payload.data || '');
+      const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+      project = JSON.parse(new TextDecoder().decode(bytes));
+    } catch (_) { project = null; }
+    return {
+      wait, shared,
+      shareCount: native.shares.length - beforeShares,
+      downloads: native.downloads.slice(beforeDownloads),
+      filename: payload.filename || '',
+      mime: payload.mime || '',
+      dataLength: (payload.data || '').length,
+      format: project?.format || '',
+      version: project?.version || 0,
+      projectSongs: project?.project?.songs?.length || 0,
+      label: document.getElementById('btnProjectExport')?.textContent || ''
+    };
   });
-  check(iosDownload.downloads.some((name) => /^pocket-remix-.*\.prs\.json$/.test(name)),
-    `Project export did not pass its filename to the native shell: ${JSON.stringify(iosDownload.downloads)}`);
+  check(iosProjectShare.wait && iosProjectShare.label === 'Share Project',
+    `Project button was not labeled Share: ${iosProjectShare.label}`);
+  check(iosProjectShare.shared && iosProjectShare.shareCount === 1 &&
+    /^pocket-remix-.*\.prs\.json$/.test(iosProjectShare.filename) && iosProjectShare.mime === 'application/json' &&
+    iosProjectShare.dataLength > 100 && iosProjectShare.format === 'prs-project' && iosProjectShare.version === 3 &&
+    iosProjectShare.projectSongs >= 1,
+    `Project Share sheet payload is wrong: ${JSON.stringify(iosProjectShare)}`);
+  check(iosProjectShare.downloads.length === 0,
+    `Native project export should share instead of download: ${JSON.stringify(iosProjectShare.downloads)}`);
+
+  await iosPage.evaluate(() => { document.getElementById('btnExport2')?.click(); });
+  await iosPage.waitForFunction(() => {
+    const api = window.pocketRemixStudio;
+    return Boolean(api?.state?.latestTake && api.state.latestTake.kind === 'export' &&
+      api.state.latestTake.size > 1000);
+  }, null, { timeout: 60000 });
+  const iosTakeShare = await iosPage.evaluate(async () => {
+    const api = window.pocketRemixStudio;
+    const native = window.__iosNative;
+    const waitFor = async (fn, ms = 6000) => {
+      const start = Date.now();
+      while (Date.now() - start < ms) {
+        try { if (fn()) return true; } catch (_) { /* keep waiting */ }
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      }
+      return false;
+    };
+    const result = document.getElementById('recordingResult');
+    const button = Array.from(result?.querySelectorAll('button') || []).find((el) => /Share/.test(el.textContent || ''));
+    const label = button?.textContent || '';
+    const beforeShares = native.shares.length;
+    const beforeDownloads = native.downloads.length;
+    if (button) button.click();
+    const shared = await waitFor(() => native.shares.length > beforeShares);
+    const payload = native.shares[native.shares.length - 1] || {};
+    let riff = '';
+    let wave = '';
+    let approxBytes = 0;
+    try {
+      const binary = atob((payload.data || '').slice(0, 32));
+      const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+      const ascii = (start, len) => Array.from(bytes.slice(start, start + len))
+        .map((b) => String.fromCharCode(b)).join('');
+      riff = ascii(0, 4);
+      wave = ascii(8, 12);
+      approxBytes = Math.floor(((payload.data || '').length * 3) / 4);
+    } catch (_) { /* ignore */ }
+    return {
+      label, shared,
+      filename: payload.filename || '', mime: payload.mime || '',
+      dataLength: (payload.data || '').length, riff, wave, approxBytes,
+      downloads: native.downloads.slice(beforeDownloads),
+      takeSize: api.state.latestTake?.size || 0
+    };
+  });
+  check(iosTakeShare.label === 'Share audio file',
+    `Latest take button was not labeled Share: ${iosTakeShare.label}`);
+  check(iosTakeShare.shared && /^pocket-remix-.*-mix-\d+\.wav$/.test(iosTakeShare.filename) &&
+    iosTakeShare.mime === 'audio/wav' && iosTakeShare.riff === 'RIFF' && iosTakeShare.wave === 'WAVE' &&
+    iosTakeShare.dataLength > 100000 && iosTakeShare.approxBytes >= iosTakeShare.takeSize,
+    `WAV bounce Share sheet payload is wrong: ${JSON.stringify(iosTakeShare)}`);
+  check(iosTakeShare.downloads.length === 0, 'Native WAV share should not also trigger a download');
 
   if (iosErrors.length) {
     throw new Error(`Page errors during native iOS shell bridge checks:\n${iosErrors.join('\n')}`);
   }
   await iosContext.close();
-  console.log('   PASS — native iOS shell bridge: Core MIDI fallback input/output, Now Playing metadata, remote transport commands and Files export filename hints.');
+  console.log('   PASS — native iOS shell bridge: Core MIDI fallback input/output, Now Playing metadata, remote transport commands, Share sheet for project/WAV and Files export filename hints.');
 
   console.log('6/6 Stem cache management: sizes, hash linking, reference warnings, row Delete and Clear all…');
   const cacheContext = await browser.newContext({

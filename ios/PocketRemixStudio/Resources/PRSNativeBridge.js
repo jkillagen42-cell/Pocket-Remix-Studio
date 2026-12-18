@@ -1,11 +1,13 @@
 /*
  * Injected at document start by the native iOS WKWebView shell.
  * Exposes the low-level host bridge; js/ios-bridge.js builds the app-facing
- * Now Playing, remote command, download-name and Web-MIDI-like Core MIDI shims.
+ * Now Playing, remote command, download-name, Share sheet and Web-MIDI-like
+ * Core MIDI shims.
  */
 (function () {
   if (window.prsNative && window.prsNativeMidi) return;
   var listeners = [];
+  var shareCounter = 0;
   window.prsNative = {
     isNative: true,
     platform: 'ios',
@@ -20,6 +22,33 @@
       try {
         window.webkit.messageHandlers.prsNative.postMessage({ type: 'download', filename: String(filename || '') });
       } catch (_) { /* ignore */ }
+    },
+    shareFile: function (payload) {
+      var id = '';
+      try {
+        var info = payload && typeof payload === 'object' ? payload : {};
+        var data = String(info.data || '');
+        if (!data) return false;
+        var handler = window.webkit.messageHandlers.prsNative;
+        id = 'share-' + Date.now().toString(36) + '-' + (shareCounter++);
+        handler.postMessage({
+          type: 'shareBegin',
+          id: id,
+          filename: String(info.filename || ''),
+          mime: String(info.mime || '')
+        });
+        var chunkSize = 384 * 1024;
+        for (var i = 0; i < data.length; i += chunkSize) {
+          handler.postMessage({ type: 'shareChunk', id: id, data: data.slice(i, i + chunkSize) });
+        }
+        handler.postMessage({ type: 'shareEnd', id: id });
+        return true;
+      } catch (_) {
+        if (id) {
+          try { window.webkit.messageHandlers.prsNative.postMessage({ type: 'shareCancel', id: id }); } catch (err) { /* ignore */ }
+        }
+        return false;
+      }
     },
     onRemoteCommand: function (handler) {
       if (typeof handler !== 'function') return function () {};

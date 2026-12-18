@@ -52,6 +52,9 @@ final class WebAppHost: NSObject, ObservableObject {
         self.webView = webView
         super.init()
 
+        bridge.presentShare = { [weak self] url in
+            self?.presentShareSheet(for: url)
+        }
         bridge.webView = webView
         coreMidi.webView = webView
         webView.navigationDelegate = self
@@ -88,6 +91,17 @@ final class WebAppHost: NSObject, ObservableObject {
         let scheme = url.scheme?.lowercased() ?? ""
         guard ["http", "https", "mailto", "tel"].contains(scheme) else { return }
         UIApplication.shared.open(url, options: [:], completionHandler: nil)
+    }
+
+    private func presentShareSheet(for url: URL) {
+        guard let host = topViewController() else { return }
+        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = host.view
+            popover.sourceRect = CGRect(x: host.view.bounds.midX, y: host.view.bounds.midY, width: 0, height: 0)
+            popover.permittedArrowDirections = []
+        }
+        host.present(sheet, animated: true, completion: nil)
     }
 
     private func topViewController() -> UIViewController? {
