@@ -275,6 +275,22 @@
           </div>
         </section>
       </div>
+
+      <section class="panel" id="stemCachePanel">
+        <div class="panel-title-row"><div><p class="eyebrow">STORAGE &amp; CLEANUP</p><h2>Stem cache</h2></div><span class="mini-count" id="cacheCount">0 songs</span></div>
+        <p class="fineprint">Offline audio keeps the original file on this device; server stems are Meta Demucs results cached on your PC. Both are matched to songs by the audio’s content hash, so one song shows as a single row.</p>
+        <div class="cache-summary">
+          <div class="cache-stat"><span class="cache-stat-label">OFFLINE AUDIO</span><strong id="offlineCacheSize">0 B</strong><span class="cache-stat-detail" id="offlineCacheDetail">0 tracks in browser storage</span></div>
+          <div class="cache-stat"><span class="cache-stat-label">SERVER STEMS</span><strong id="serverCacheSize">—</strong><span class="cache-stat-detail" id="serverCacheDetail">Connect the local server</span></div>
+          <div class="cache-stat total"><span class="cache-stat-label">TOTAL CACHE</span><strong id="totalCacheSize">0 B</strong><span class="cache-stat-detail">Offline audio + server stems</span></div>
+        </div>
+        <div class="button-row">
+          <button id="btnServerCacheRefresh" class="secondary-btn" type="button" disabled>Refresh server cache</button>
+          <button id="btnClearServerCache" class="secondary-btn danger" type="button" disabled>Clear all cached stems</button>
+        </div>
+        <div id="cacheList" class="list-stack"><p class="empty-note">No cached stems yet.</p></div>
+        <p class="fineprint" id="cacheNote">Offline audio and server stems are matched to songs by content hash. Deleting cached audio keeps saved-session and project hash links; re-import or re-preprocess the same file to reconnect a song.</p>
+      </section>
     </section>
 
     <!-- ============================= SPOTIFY ============================= -->

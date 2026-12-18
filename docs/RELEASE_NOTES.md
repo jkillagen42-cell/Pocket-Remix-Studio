@@ -1,3 +1,23 @@
+# Pocket Remix Studio v2.5.0 — Release Notes
+
+This release adds stem-cache management and cleanup: one per-song view of offline audio and server cached stems, reference warnings before removing audio, and safe per-entry or clear-all cleanup that keeps project and session hash links.
+
+## What’s new
+
+- **Music → Stem cache panel**: summary cards show offline audio size/track count, server stem-cache size/count, and total cache size. Each row merges an Offline Library track with every matching server cache by content hash (including legacy caches that expose only a 20-character job-id prefix); unmatched server entries appear as their own rows. Rows show offline/server/total bytes and hash prefix, plus a reference note naming saved sessions, live-project songs or the currently loaded track that still point at that cache.
+- **Per-song Delete**: removes the offline audio and every matching server cache for that row (server removal only while the local server is online). A confirmation warns about affected saved sessions/projects and explains that hash links are kept; cancelling changes nothing. The Offline Library’s own row **Delete** and Settings **Clear Offline Library** stay offline-only but now include the reference warning.
+- **Clear all cached stems**: removes all offline audio and (when the server is online) all non-active server caches; queued/processing job folders are skipped, and uploaded originals are not touched. The confirmation lists reference names and explains the kept hash links. A **Refresh server cache** button reloads sizes from the PC.
+- **Server cache API + hash hints**: job and cache responses now include the full content `hash`, `hash_prefix` and `library_path`; `GET /api/cache` reports `cache_dir`, `count`, `total_bytes` and per-entry `cache_bytes`/`stem_bytes`; `DELETE /api/cache/{id}` removes one entry (`400` invalid, `404` missing, `409` while queued/processing) and `DELETE /api/cache` clears all non-active entries. Removed entries disappear from `/api/jobs/{id}`; uploads stay.
+- **Pure helpers and UI**: `js/cache-utils.js` centralises hash/prefix matching, id/hash/path reference detection, reference descriptions and offline+server row merging; `js/server-client.js` adds cache fetch/delete/clear calls. Saved sessions, live projects and exported `.prs.json` files are never mutated by cache deletion, so `stemCache` hash links survive.
+
+## Verification and limits
+
+- **New tests**: Node unit tests (`tests/node/cache-utils.test.mjs`) cover hash/prefix matching, reference detection/description and offline+server row merging without mutating inputs. Python server tests seed completed cache folders and cover `/api/cache` sizes/hashes/prefixes, single-entry delete, missing/invalid ids, job lookup after delete and clear-all. Chromium E2E adds a mocked-server page covering merged rows, summary sizes, cancelled delete, reference warnings, row Delete (offline + server), hash-link preservation, Clear all and the empty state. CI runs all three suites.
+- **Not run here**: the server cache endpoints and tests run without PyTorch/Demucs, so a real Demucs cache population/cleanup on the target Windows/Linux PCs and on-device cache deletion against a live server still need a hands-on check. Desktop binaries remain unsigned/unrun on target PCs, the native iOS shell still needs Xcode/iPhone validation, no physical LX25+ or Spotify account was available, and the app was not run on a physical iPhone here.
+- All v2.4.0/v2.3.0/v2.2.0/v2.1.0/v2.0.0 limits remain.
+
+---
+
 # Pocket Remix Studio v2.4.0 — Release Notes
 
 This release adds a native iOS shell around the existing PWA: a SwiftUI/WKWebView app with AVAudioSession background playback, Files exports for takes/exports, Now Playing and lock-screen controls, and a native Core MIDI fallback when Web MIDI is insufficient.

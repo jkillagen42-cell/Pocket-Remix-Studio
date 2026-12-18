@@ -1,6 +1,6 @@
 # Pocket Remix Studio — Roadmap
 
-Current release: **v2.4.0 — native iOS shell with background audio**. The original v1.0 iPhone PWA scope remains implemented. See [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md), [docs/MIDI_GUIDE.md](docs/MIDI_GUIDE.md) and [docs/HARDWARE_COMPATIBILITY.md](docs/HARDWARE_COMPATIBILITY.md).
+Current release: **v2.5.0 — stem cache management and cleanup**. The original v1.0 iPhone PWA scope remains implemented. See [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md), [docs/MIDI_GUIDE.md](docs/MIDI_GUIDE.md) and [docs/HARDWARE_COMPATIBILITY.md](docs/HARDWARE_COMPATIBILITY.md).
 
 This roadmap covers work that builds naturally on the shipped app. Bugs, failed checks and unverified hardware live in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 
@@ -10,6 +10,7 @@ This roadmap covers work that builds naturally on the shipped app. Bugs, failed 
 - **v2.2.0** — MIDI Out feedback/LED conventions, optional MIDI clock/transport out and panic-safe output cleanup.
 - **v2.3.0** — named multi-song live projects, per-song scene chains, UI + Project MIDI mappings, `.prs.json` v3 with `stemCache` references and backward-compatible v2 import.
 - **v2.4.0** — native SwiftUI/WKWebView iOS shell: AVAudioSession background audio, WKDownload Files exports, Now Playing/Lock Screen controls, interruption handling and native Core MIDI fallback; macOS CI simulator compile.
+- **v2.5.0** — Music → Stem cache panel with offline audio/server stem/total sizes, hash- and prefix-linked per-song rows, saved-session/project/loaded-track reference warnings, per-row Delete and Clear all cached stems; server `GET/DELETE /api/cache` and `DELETE /api/cache/{id}` plus `hash`/`hash_prefix` hints; session/project `stemCache` links stay intact after cleanup.
 
 ## Shipped in v2.0.0
 
@@ -56,7 +57,6 @@ Goal: real AI stem separation with no PC when the phone is capable enough.
 
 ## M4 — Library, projects and sharing
 
-- Add stem-cache management per song and a quick "free up space" action.
 - Add automatic audio recovery for `.prs.json` stem-cache hints (locate/migrate Offline Library files by hash/name) so other-device songs reload without manual re-import.
 - Add optional local-network library browsing over WebDAV/SMB through the companion server.
 - Add batch AI preprocessing with progress across multiple songs and resumable jobs.

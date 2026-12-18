@@ -11,8 +11,11 @@ import {
 import {
   normalizeServerUrl, checkHealth, fetchServerLibrary, fetchLibraryTrackBlob,
   submitFileForSeparation, submitLibraryPathForSeparation, pollJob,
-  downloadStemArrayBuffer
+  downloadStemArrayBuffer, fetchServerCache, deleteServerCacheEntry, clearServerCache
 } from './server-client.js';
+import {
+  combineCacheEntries, findCacheReferences, describeCacheReferences, hasCacheReferences, cacheTargetFromRow
+} from './cache-utils.js';
 import { SpotifyController } from './spotify.js';
 import { MidiController } from './midi-engine.js';
 import { MidiSampler } from './midi-sampler.js';
@@ -269,6 +272,9 @@ const state = {
   aiQueue: [],
   serverHealth: null,
   serverLibrary: [],
+  serverCache: { items: [], totalBytes: 0, count: 0, cacheDir: '', loaded: false, error: '' },
+  cacheBusy: false,
+  cacheRefreshPromise: null,
   serverOk: false,
   spotifySnap: null,
   spotifyProfile: null,
@@ -1716,6 +1722,7 @@ async function saveFileOffline(file, info = {}) {
 }
 
 function refreshOfflineLibrary() {
+  renderCacheUI();
   if (!dom.offlineLibrary) return;
   const items = loadLibraryMeta();
   dom.offlineCount.textContent = `${items.length} ${items.length === 1 ? 'track' : 'tracks'}`;
@@ -1742,7 +1749,11 @@ function refreshOfflineLibrary() {
     load.addEventListener('click', () => { loadOfflineTrack(item).catch((err) => { hideProcessing(); toast(err.message, 'error', 5000); }); });
     const del = document.createElement('button'); del.type = 'button'; del.className = 'mini-btn ghost'; del.textContent = 'Delete';
     del.addEventListener('click', async () => {
-      if (!window.confirm(`Remove “${item.name}” from the Offline Library? This does not delete your original file.`)) return;
+      const refs = currentCacheReferences({ offlineId: item.id, hash: item.hash || '' });
+      const refNote = hasCacheReferences(refs)
+        ? ` Still referenced by ${describeCacheReferences(refs)}; saved sessions and projects keep their hash links, but those songs will need this file re-imported.`
+        : '';
+      if (!window.confirm(`Remove “${item.name}” from the Offline Library? This does not delete your original file or cached server stems.${refNote}`)) return;
       try { await deleteOfflineTrack(item.id); refreshOfflineLibrary(); toast('Removed from Offline Library'); }
       catch (err) { toast(err.message || 'Could not delete that track.', 'error'); }
     });
@@ -1801,6 +1812,7 @@ function createAiTask(job, name, opts = {}) {
     }).then((j) => {
       task.job = j; task.status = j.status || 'done'; task.progress = j.status === 'done' ? 100 : (Number(j.progress) || 0); task.error = j.error || '';
       renderAiQueue();
+      if (j.status === 'done' && state.serverOk) refreshServerCache(true);
       return j;
     }).catch((err) => {
       task.status = 'error'; task.error = err.message || 'Separation failed.'; renderAiQueue(); throw err;
@@ -1849,6 +1861,7 @@ async function pollTaskForOverlay(task, onProgress) {
   });
   task.job = job; task.status = job.status || 'done'; task.progress = job.status === 'done' ? 100 : (Number(job.progress) || 0); task.error = job.error || '';
   renderAiQueue();
+  if (task.status === 'done' && state.serverOk) refreshServerCache(true);
   if (task.status === 'error') throw new Error(task.error || 'Separation failed on the local server.');
   return job;
 }
@@ -1914,9 +1927,12 @@ async function testServer(silent = false, opts = {}) {
     state.serverOk = true;
     updateServerUI();
     if (opts.loadLibrary) await loadServerLibrary();
+    else if (state.serverOk) refreshServerCache(true);
     return state.serverHealth;
   } catch (err) {
     state.serverHealth = null; state.serverOk = false;
+    state.serverCache = { ...state.serverCache, error: err.message || 'Server offline' };
+    renderCacheUI();
     updateServerUI(err.message || 'Could not reach the server.');
     if (!silent) toast(err.message || 'Could not reach the local server.', 'error', 5200);
     return null;
@@ -1963,10 +1979,12 @@ async function loadServerLibrary() {
     const items = await fetchServerLibrary(state.serverUrl);
     state.serverLibrary = items;
     renderServerLibrary(items);
+    await refreshServerCache(true);
   } catch (err) {
     state.serverLibrary = [];
     renderServerLibrary([], err.message || 'Could not load the server library.');
     toast(err.message || 'Could not load the server library.', 'error', 5000);
+    await refreshServerCache(true);
   }
 }
 
@@ -2005,6 +2023,297 @@ async function loadServerLibraryItem(item) {
     hideProcessing();
     toast(err.message || 'Could not load that server track.', 'error', 5200);
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Stem cache (offline audio + server stems)                           */
+/* ------------------------------------------------------------------ */
+function emptyServerCache() {
+  return { items: [], totalBytes: 0, count: 0, cacheDir: '', loaded: false, error: '' };
+}
+
+function resetServerCache() {
+  state.serverCache = emptyServerCache();
+  state.cacheRefreshPromise = null;
+  renderCacheUI();
+}
+
+function cacheRefContext() {
+  return {
+    sessions: Array.isArray(sessions) ? sessions : [],
+    projectSongs: liveProject?.songs || [],
+    currentTrack: state.currentTrack || null
+  };
+}
+
+function currentCacheReferences(target) {
+  return findCacheReferences(target, cacheRefContext());
+}
+
+function referencesForCacheTargets(targets) {
+  const sessionNames = new Set();
+  const songNames = new Set();
+  let currentTrack = false;
+  for (const target of targets || []) {
+    const refs = currentCacheReferences(target);
+    for (const name of refs.sessions) sessionNames.add(name);
+    for (const name of refs.projectSongs) songNames.add(name);
+    if (refs.currentTrack) currentTrack = true;
+  }
+  return { sessions: Array.from(sessionNames), projectSongs: Array.from(songNames), currentTrack };
+}
+
+function aggregateCacheReferences(rows) {
+  return referencesForCacheTargets((rows || []).map(cacheTargetFromRow));
+}
+
+function cacheRows() {
+  return combineCacheEntries(loadLibraryMeta(), state.serverCache.items);
+}
+
+function offlineCacheByteTotal(items) {
+  return (items || []).reduce((sum, item) => sum + Math.max(0, Math.round(Number(item?.size) || 0)), 0);
+}
+
+function renderCacheUI() {
+  if (!dom.cacheList) return;
+  const offlineItems = loadLibraryMeta();
+  const serverItems = state.serverCache.items || [];
+  const rows = combineCacheEntries(offlineItems, serverItems);
+  const offlineBytes = offlineCacheByteTotal(offlineItems);
+  const serverBytes = serverItems.reduce((sum, entry) => sum + Math.max(0, Number(entry.cacheBytes) || 0), 0);
+  const totalBytes = offlineBytes + serverBytes;
+  const serverOnline = Boolean(state.serverUrl && state.serverOk);
+
+  if (dom.cacheCount) dom.cacheCount.textContent = `${rows.length} ${rows.length === 1 ? 'song' : 'songs'}`;
+  if (dom.offlineCacheSize) dom.offlineCacheSize.textContent = fmtBytes(offlineBytes);
+  if (dom.offlineCacheDetail) dom.offlineCacheDetail.textContent = `${offlineItems.length} ${offlineItems.length === 1 ? 'track' : 'tracks'} in browser storage`;
+  if (dom.serverCacheSize) dom.serverCacheSize.textContent = serverOnline ? (state.serverCache.loaded ? fmtBytes(serverBytes) : '…') : '—';
+  if (dom.serverCacheDetail) {
+    let detail = 'Connect the local server';
+    if (state.cacheBusy) detail = 'Working…';
+    else if (!state.serverUrl) detail = 'Connect the local server';
+    else if (!state.serverOk) detail = 'Server offline';
+    else if (state.serverCache.error) detail = state.serverCache.error;
+    else if (state.serverCache.loaded) {
+      detail = `${serverItems.length} cached on PC`;
+      if (state.serverCache.cacheDir) detail += ` · ${state.serverCache.cacheDir}`;
+    } else detail = 'Tap Refresh server cache';
+    dom.serverCacheDetail.textContent = detail;
+    dom.serverCacheDetail.title = detail;
+  }
+  if (dom.totalCacheSize) dom.totalCacheSize.textContent = fmtBytes(totalBytes);
+  if (dom.cacheNote) {
+    dom.cacheNote.textContent = serverOnline && state.serverCache.cacheDir
+      ? `Server cache folder: ${state.serverCache.cacheDir}. Offline audio and server stems are matched to songs by content hash; deleting cached audio keeps saved-session and project hash links.`
+      : 'Offline audio and server stems are matched to songs by content hash. Deleting cached audio keeps saved-session and project hash links; re-import or re-preprocess the same file to reconnect a song.';
+  }
+  if (dom.btnServerCacheRefresh) dom.btnServerCacheRefresh.disabled = !state.serverUrl || state.cacheBusy;
+  if (dom.btnClearServerCache) dom.btnClearServerCache.disabled = state.cacheBusy || rows.length === 0;
+
+  dom.cacheList.innerHTML = '';
+  if (!rows.length) {
+    const p = document.createElement('p');
+    p.className = 'empty-note';
+    p.textContent = state.serverUrl && !state.serverOk
+      ? 'Connect the local server to check its cached stems.'
+      : 'No cached stems yet. Imported files stay in the Offline Library, and Demucs results appear here after preprocessing on your PC.';
+    dom.cacheList.appendChild(p);
+    return;
+  }
+  for (const row of rows) {
+    const el = document.createElement('div');
+    el.className = 'list-item cache-item';
+    const art = document.createElement('div');
+    art.className = 'list-art';
+    art.textContent = row.offline && row.serverEntries.length ? 'BOTH' : row.offline ? 'OFF' : 'SRV';
+    const main = document.createElement('div');
+    main.className = 'list-main';
+    const strong = document.createElement('strong');
+    strong.textContent = row.title;
+    const meta = document.createElement('span');
+    const bits = [];
+    if (row.offlineBytes) bits.push(`Offline ${fmtBytes(row.offlineBytes)}`);
+    if (row.serverEntries.length) bits.push(`Server ${fmtBytes(row.serverBytes)} · ${row.serverEntries.length} cache${row.serverEntries.length === 1 ? '' : 's'}`);
+    if (row.totalBytes) bits.push(`Total ${fmtBytes(row.totalBytes)}`);
+    if (row.hashPrefix) bits.push(`hash ${row.hashPrefix.slice(0, 8)}…`);
+    meta.textContent = bits.join(' · ');
+    meta.title = meta.textContent;
+    main.appendChild(strong);
+    main.appendChild(meta);
+    const refs = currentCacheReferences(cacheTargetFromRow(row));
+    if (hasCacheReferences(refs)) {
+      const ref = document.createElement('span');
+      ref.className = 'cache-ref';
+      ref.textContent = `Referenced by ${describeCacheReferences(refs)}`;
+      ref.title = ref.textContent;
+      main.appendChild(ref);
+    }
+    const actions = document.createElement('div');
+    actions.className = 'list-actions';
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'mini-btn ghost';
+    del.textContent = 'Delete';
+    del.dataset.cacheDelete = row.key;
+    del.disabled = state.cacheBusy;
+    del.title = 'Delete the cached audio for this song';
+    actions.appendChild(del);
+    el.appendChild(art); el.appendChild(main); el.appendChild(actions);
+    dom.cacheList.appendChild(el);
+  }
+}
+
+async function refreshServerCache(silent = false) {
+  if (state.cacheRefreshPromise) return state.cacheRefreshPromise;
+  const baseUrl = state.serverUrl;
+  if (!baseUrl || !state.serverOk) {
+    state.serverCache = { ...state.serverCache, error: baseUrl ? 'Server offline' : '' };
+    renderCacheUI();
+    return state.serverCache;
+  }
+  state.cacheBusy = true;
+  renderCacheUI();
+  let task = null;
+  task = (async () => {
+    try {
+      const data = await fetchServerCache(baseUrl);
+      if (baseUrl !== state.serverUrl) return state.serverCache;
+      state.serverCache = {
+        items: data.items,
+        totalBytes: data.totalBytes,
+        count: data.count,
+        cacheDir: data.cacheDir,
+        loaded: true,
+        error: ''
+      };
+    } catch (err) {
+      if (baseUrl === state.serverUrl) {
+        const message = err.message || 'Could not read the server stem cache.';
+        state.serverCache = { ...state.serverCache, error: message };
+        if (!silent) toast(message, 'error', 5000);
+      }
+    }
+    return state.serverCache;
+  })().finally(() => {
+    if (state.cacheRefreshPromise === task) state.cacheRefreshPromise = null;
+    state.cacheBusy = false;
+    renderCacheUI();
+  });
+  state.cacheRefreshPromise = task;
+  return task;
+}
+
+async function deleteCacheRow(key) {
+  const row = cacheRows().find((item) => item.key === key);
+  if (!row) { toast('That cache entry is already gone.', ''); renderCacheUI(); return false; }
+  if (state.cacheBusy) { toast('Wait for the current cache operation to finish.'); return false; }
+  const serverOnline = Boolean(state.serverUrl && state.serverOk);
+  const name = row.title || 'this song';
+  const refs = currentCacheReferences(cacheTargetFromRow(row));
+  const parts = [`Delete cached audio for “${name}”?`];
+  if (row.offline) parts.push(`This removes ${fmtBytes(row.offlineBytes)} of offline audio from this device.`);
+  if (row.serverEntries.length) {
+    if (serverOnline) parts.push(`It also removes ${fmtBytes(row.serverBytes)} of cached stems from the local server.`);
+    else parts.push('The local server is offline, so its cached stems stay on the PC for now.');
+  }
+  if (hasCacheReferences(refs)) parts.push(`Referenced by ${describeCacheReferences(refs)}. Saved sessions and projects keep their hash links, but those songs will need the original file re-imported or re-cached.`);
+  parts.push('Your original music files are not touched.');
+  if (!window.confirm(parts.join(' '))) return false;
+
+  const baseUrl = state.serverUrl;
+  state.cacheBusy = true;
+  renderCacheUI();
+  let removedOffline = false;
+  let removedServer = 0;
+  let serverFailures = 0;
+  try {
+    if (row.offline) {
+      await deleteOfflineTrack(row.offline.id);
+      removedOffline = true;
+    }
+  } catch (err) {
+    state.cacheBusy = false;
+    renderCacheUI();
+    toast(err.message || 'Could not delete that cached audio.', 'error', 5200);
+    return false;
+  }
+  if (row.serverEntries.length && serverOnline) {
+    for (const entry of row.serverEntries) {
+      try {
+        await deleteServerCacheEntry(baseUrl, entry.id);
+        removedServer += 1;
+      } catch (err) {
+        if (/Server error 404\b/.test(String(err?.message || ''))) { removedServer += 1; continue; }
+        serverFailures += 1;
+        toast(`Could not delete the server cache for “${entry.name || name}”: ${err.message || err}`, 'error', 5600);
+      }
+    }
+  }
+  state.cacheBusy = false;
+  refreshOfflineLibrary();
+  if (serverOnline) await refreshServerCache(true); else renderCacheUI();
+  const bits = [];
+  if (removedOffline) bits.push('offline audio');
+  if (removedServer) bits.push(`${removedServer} server cache${removedServer === 1 ? '' : 's'}`);
+  if (bits.length) toast(`Deleted ${bits.join(' and ')}`, 'ok');
+  else if (!serverFailures) toast('That cache entry was already gone', '');
+  return bits.length > 0;
+}
+
+async function clearAllCachedStems() {
+  if (state.cacheBusy) { toast('Wait for the current cache operation to finish.'); return false; }
+  const rows = cacheRows();
+  const offlineRows = rows.filter((row) => row.offline);
+  const serverOnline = Boolean(state.serverUrl && state.serverOk);
+  const hasServerEntries = rows.some((row) => row.serverEntries.length);
+  const offlineBytes = offlineRows.reduce((sum, row) => sum + row.offlineBytes, 0);
+  if (!rows.length) {
+    toast(state.serverUrl && !state.serverOk ? 'Connect the local server to clear its cached stems.' : 'No cached stems to clear.');
+    renderCacheUI();
+    return false;
+  }
+  const refs = aggregateCacheReferences(rows);
+  const parts = [];
+  if (offlineRows.length) parts.push(`${fmtBytes(offlineBytes)} of offline audio from this device`);
+  if (serverOnline && hasServerEntries) parts.push('all cached stems from the local server (running jobs are kept)');
+  const lines = [`Clear all cached stems?${parts.length ? ` This removes ${parts.join(' and ')}.` : ''}`];
+  if (!serverOnline && hasServerEntries) lines.push('The local server is offline, so its cached stems stay on the PC for now.');
+  if (hasCacheReferences(refs)) lines.push(`Still referenced by ${describeCacheReferences(refs)}. Saved sessions and projects keep their hash links, but those songs will need the original files re-imported or re-cached.`);
+  lines.push('Your original music files are not touched.');
+  if (!window.confirm(lines.join(' '))) return false;
+
+  const baseUrl = state.serverUrl;
+  state.cacheBusy = true;
+  renderCacheUI();
+  let clearedOffline = false;
+  let serverResult = null;
+  try {
+    if (loadLibraryMeta().length) {
+      await clearOfflineLibrary();
+      clearedOffline = true;
+    }
+  } catch (err) {
+    state.cacheBusy = false;
+    renderCacheUI();
+    toast(err.message || 'Could not clear the cached stems.', 'error', 5200);
+    return false;
+  }
+  if (serverOnline && hasServerEntries) {
+    try { serverResult = await clearServerCache(baseUrl); }
+    catch (err) { toast(`Offline audio cleared, but the server cache could not be cleared: ${err.message || err}`, 'error', 5600); }
+  }
+  state.cacheBusy = false;
+  refreshOfflineLibrary();
+  if (serverOnline) await refreshServerCache(true); else renderCacheUI();
+  updateSettingsDiagnostics().catch(() => {});
+  const bits = [];
+  if (clearedOffline) bits.push(`${fmtBytes(offlineBytes)} offline`);
+  if (serverResult) bits.push(`${serverResult.removed} server cache${serverResult.removed === 1 ? '' : 's'} (${fmtBytes(serverResult.freedBytes)})`);
+  if (bits.length) { toast(`Cached stems cleared — ${bits.join(' · ')}`, 'ok', 3600); return true; }
+  if (serverOnline && hasServerEntries && !serverResult) return false;
+  toast('No cached stems were removed', '');
+  return false;
 }
 
 /* ------------------------------------------------------------------ */
@@ -3307,7 +3616,8 @@ function applyPrefsFromProject(rawPrefs) {
   updateSplitModeHelp();
   if (serverChanged) {
     state.serverOk = false; state.serverHealth = null; state.serverLibrary = []; state.aiQueue = [];
-    renderAiQueue(); renderServerLibrary([], ''); updateServerUI();
+    state.serverCache = emptyServerCache(); state.cacheRefreshPromise = null;
+    renderAiQueue(); renderServerLibrary([], ''); renderCacheUI(); updateServerUI();
     if (state.serverUrl) testServer(false, { loadLibrary: true });
   } else if (state.serverUrl && !state.serverOk) {
     testServer(false, { loadLibrary: true });
@@ -4087,7 +4397,9 @@ function saveSettingsFromDialog() {
   updateSplitModeHelp();
   if (changed) {
     state.serverOk = false; state.serverHealth = null; state.serverLibrary = []; state.aiQueue = [];
+    state.serverCache = emptyServerCache(); state.cacheRefreshPromise = null;
     renderAiQueue(); renderServerLibrary([], '');
+    renderCacheUI();
     updateServerUI();
     if (newUrl) testServer(false, { loadLibrary: true });
   } else if (newUrl && !state.serverOk) {
@@ -5415,8 +5727,10 @@ async function setLocalServerUrl(url, opts = {}) {
   if (changed) {
     state.aiQueue = [];
     state.serverLibrary = [];
+    state.serverCache = emptyServerCache(); state.cacheRefreshPromise = null;
     renderAiQueue();
     renderServerLibrary([], '');
+    renderCacheUI();
   }
   state.serverOk = false;
   state.serverHealth = null;
@@ -5619,7 +5933,9 @@ async function stopDesktopServerFlow() {
     if (result?.ok) {
       toast('Local server stopped', 'ok', 2600);
       state.serverOk = false; state.serverHealth = null; state.serverLibrary = [];
+      state.serverCache = emptyServerCache(); state.cacheRefreshPromise = null;
       renderServerLibrary([], '');
+      renderCacheUI();
       updateServerUI();
     } else {
       toast(result?.error || 'Could not stop the server.', 'error', 4200);
@@ -5908,7 +6224,7 @@ function bindEvents() {
     try { if (url) localStorage.setItem(LS.serverUrl, url); else localStorage.removeItem(LS.serverUrl); } catch (_) { /* ignore */ }
     dom.serverUrlInput.value = url;
     dom.settingsServerUrl.value = url;
-    if (changed) { state.aiQueue = []; state.serverLibrary = []; renderAiQueue(); renderServerLibrary([], ''); }
+    if (changed) { state.aiQueue = []; state.serverLibrary = []; state.serverCache = emptyServerCache(); state.cacheRefreshPromise = null; renderAiQueue(); renderServerLibrary([], ''); renderCacheUI(); }
     state.serverOk = false; state.serverHealth = null;
     updateServerUI();
     if (!url) { toast('Local server forgotten'); return; }
@@ -5920,11 +6236,29 @@ function bindEvents() {
     if (health) toast('Server status refreshed', 'ok', 1800);
   });
   dom.btnServerLibrary.addEventListener('click', () => { loadServerLibrary(); });
+  if (dom.btnServerCacheRefresh) dom.btnServerCacheRefresh.addEventListener('click', async () => {
+    if (!state.serverUrl) { toast('Connect the local server first.'); return; }
+    if (state.cacheBusy) return;
+    if (!state.serverOk) await testServer(true);
+    if (!state.serverOk) { renderCacheUI(); toast('The local server is offline.', 'error', 4200); return; }
+    await refreshServerCache(true);
+    if (state.serverCache.error) toast(state.serverCache.error, 'error', 5200);
+    else toast('Server stem cache refreshed', 'ok', 2000);
+  });
+  if (dom.btnClearServerCache) dom.btnClearServerCache.addEventListener('click', () => { clearAllCachedStems(); });
+  if (dom.cacheList) {
+    dom.cacheList.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-cache-delete]');
+      if (!btn || btn.disabled) return;
+      deleteCacheRow(btn.dataset.cacheDelete);
+    });
+  }
   dom.btnServerClear.addEventListener('click', () => {
     state.serverUrl = ''; state.serverOk = false; state.serverHealth = null; state.serverLibrary = []; state.aiQueue = [];
+    state.serverCache = emptyServerCache(); state.cacheRefreshPromise = null;
     try { localStorage.removeItem(LS.serverUrl); } catch (_) { /* ignore */ }
     dom.serverUrlInput.value = ''; dom.settingsServerUrl.value = '';
-    renderAiQueue(); renderServerLibrary([], ''); updateServerUI();
+    renderAiQueue(); renderServerLibrary([], ''); renderCacheUI(); updateServerUI();
     toast('Local server forgotten');
   });
 
@@ -6048,7 +6382,12 @@ function bindEvents() {
   // Settings
   dom.btnSettingsSave.addEventListener('click', (e) => { e.preventDefault(); saveSettingsFromDialog(); });
   dom.btnClearOffline.addEventListener('click', async () => {
-    if (!window.confirm('Remove all imported tracks from the Offline Library? Saved sessions that reference them will need the files re-imported.')) return;
+    const items = loadLibraryMeta();
+    const refs = referencesForCacheTargets(items.map((item) => ({ offlineId: item.id, hash: item.hash || '' })));
+    const refNote = hasCacheReferences(refs)
+      ? ` Still referenced by ${describeCacheReferences(refs)}; saved sessions and projects keep their hash links, but those songs will need the files re-imported.`
+      : '';
+    if (!window.confirm(`Remove all imported tracks from the Offline Library? This does not delete server cached stems or your original files.${refNote}`)) return;
     try {
       await clearOfflineLibrary();
       refreshOfflineLibrary();
@@ -6200,6 +6539,7 @@ async function boot() {
   renderPads();
   refreshOfflineLibrary();
   renderServerLibrary([], '');
+  renderCacheUI();
   updateServerUI();
   renderSessionList();
   renderProjectUI();
@@ -6259,6 +6599,10 @@ if (typeof window !== 'undefined') {
       get midiSampler() { return midiSampler; },
       get midiSnapshot() { return midiSnapshot; },
       get project() { return liveProject; },
+      refreshServerCache,
+      clearAllCachedStems,
+      deleteCacheRow,
+      cacheRows,
       buildProjectFile,
       applyImportedProject,
       applyProjectMixToCurrentTrack,

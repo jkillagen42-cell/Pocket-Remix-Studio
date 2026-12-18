@@ -587,6 +587,17 @@ input[type="range"]:focus-visible { outline: 2px solid var(--cyan); outline-offs
 .status-dot.busy { background: var(--amber); box-shadow: 0 0 9px var(--amber); animation: pulse 1s infinite; }
 .ai-queue { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 
+/* ---------- Stem cache ---------- */
+.cache-summary { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 10px; }
+.cache-stat { display: flex; flex-direction: column; gap: 2px; padding: 10px 11px; border-radius: 13px; background: rgba(4, 7, 12, 0.5); border: 1px solid var(--line); min-width: 0; }
+.cache-stat.total { border-color: rgba(57, 213, 242, 0.22); background: rgba(57, 213, 242, 0.06); }
+.cache-stat-label { color: var(--dim); font-size: 9px; font-weight: 850; letter-spacing: 0.08em; }
+.cache-stat strong { font-size: 18px; font-weight: 850; letter-spacing: -0.02em; font-family: var(--mono); }
+.cache-stat-detail { color: var(--muted); font-size: 10.5px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cache-item { align-items: flex-start; }
+.cache-item .list-main span.cache-ref { color: var(--amber); font-size: 10px; }
+.secondary-btn.danger { color: #ffc7cd; border-color: rgba(255, 75, 92, 0.3); background: rgba(255, 75, 92, 0.08); }
+
 /* ---------- Spotify ---------- */
 .sp-now { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
 .sp-art { width: 76px; height: 76px; border-radius: 14px; flex: 0 0 auto; background: linear-gradient(135deg, #1ed760, #0c5c2e); box-shadow: 0 10px 24px rgba(30, 215, 96, 0.15); background-size: cover; background-position: center; display: flex; align-items: center; justify-content: center; color: #04150a; font-weight: 900; font-size: 18px; overflow: hidden; }
@@ -791,6 +802,7 @@ input[type="range"]:focus-visible { outline: 2px solid var(--cyan); outline-offs
   .strip-body { height: 146px; }
   .pad-btn { min-height: 92px; }
   .fx-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cache-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .wave-wrap { height: 180px; }
 }
 @media (min-width: 1180px) {

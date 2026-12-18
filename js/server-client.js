@@ -59,6 +59,90 @@ export async function checkHealth(baseUrl, timeoutMs = 5500) {
   }
 }
 
+export function normalizeServerCacheItem(raw) {
+  const item = raw && typeof raw === 'object' ? raw : {};
+  const stemBytes = {};
+  if (item.stem_bytes && typeof item.stem_bytes === 'object') {
+    for (const key of STEM_KEYS) {
+      const n = Number(item.stem_bytes[key]);
+      if (Number.isFinite(n) && n > 0) stemBytes[key] = Math.round(n);
+    }
+  }
+  const cacheBytes = Number(item.cache_bytes);
+  const sourceSize = Number(item.source_size_bytes);
+  const hash = String(item.hash || '').trim();
+  const hashPrefix = String(item.hash_prefix || hash.slice(0, 20) || String(item.id || '').split('-')[0]).trim();
+  const libraryPath = String(item.library_path || '');
+  return {
+    id: String(item.id || ''),
+    name: String(item.name || 'Cached track'),
+    hash,
+    hashPrefix,
+    model: String(item.model || ''),
+    device: String(item.device || ''),
+    createdAt: Number(item.created_at) || 0,
+    updatedAt: Number(item.updated_at) || 0,
+    sourceSizeBytes: Number.isFinite(sourceSize) && sourceSize > 0 ? Math.round(sourceSize) : 0,
+    cacheBytes: Number.isFinite(cacheBytes) && cacheBytes > 0 ? Math.round(cacheBytes) : 0,
+    stemBytes,
+    libraryPath,
+    serverPath: libraryPath
+  };
+}
+
+export async function fetchServerCache(baseUrl) {
+  const base = normalizeServerUrl(baseUrl);
+  try {
+    const data = await fetchJson(`${base}/api/cache`, { method: 'GET' }, 10000);
+    const items = Array.isArray(data?.items)
+      ? data.items.map(normalizeServerCacheItem).filter((entry) => entry.id)
+      : [];
+    const total = Number(data?.total_bytes);
+    return {
+      items,
+      count: items.length,
+      totalBytes: Number.isFinite(total) && total >= 0
+        ? Math.round(total)
+        : items.reduce((sum, entry) => sum + entry.cacheBytes, 0),
+      cacheDir: String(data?.cache_dir || '')
+    };
+  } catch (err) {
+    throw friendlyFetchError(err, base);
+  }
+}
+
+export async function deleteServerCacheEntry(baseUrl, id) {
+  const base = normalizeServerUrl(baseUrl);
+  const clean = String(id || '').trim();
+  if (!clean) throw new Error('Missing cache entry id.');
+  try {
+    const data = await fetchJson(`${base}/api/cache/${encodeURIComponent(clean)}`, { method: 'DELETE' }, 20000);
+    return {
+      ok: Boolean(data?.ok),
+      id: String(data?.id || clean),
+      freedBytes: Math.max(0, Math.round(Number(data?.freed_bytes) || 0))
+    };
+  } catch (err) {
+    if (err instanceof TypeError || /Load failed|Network request failed/i.test(String(err?.message))) throw friendlyFetchError(err, base);
+    throw err;
+  }
+}
+
+export async function clearServerCache(baseUrl) {
+  const base = normalizeServerUrl(baseUrl);
+  try {
+    const data = await fetchJson(`${base}/api/cache`, { method: 'DELETE' }, 60000);
+    return {
+      ok: Boolean(data?.ok),
+      removed: Math.max(0, Math.round(Number(data?.removed) || 0)),
+      freedBytes: Math.max(0, Math.round(Number(data?.freed_bytes) || 0))
+    };
+  } catch (err) {
+    if (err instanceof TypeError || /Load failed|Network request failed/i.test(String(err?.message))) throw friendlyFetchError(err, base);
+    throw err;
+  }
+}
+
 export async function fetchServerLibrary(baseUrl) {
   const base = normalizeServerUrl(baseUrl);
   try {

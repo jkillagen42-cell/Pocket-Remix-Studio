@@ -88,7 +88,7 @@ try {
     if (msg.type() === 'error') console.log('[browser console error]', msg.text());
   });
 
-  console.log('1/5 Browser DSP tests…');
+  console.log('1/6 Browser DSP tests…');
   await page.goto(`${baseUrl}/tests/index.html`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => {
     const el = document.getElementById('summary');
@@ -104,7 +104,7 @@ try {
   }
   console.log(`   PASS — ${testSummary.text}`);
 
-  console.log('2/5 Launch studio + MIDI simulation + undo/redo…');
+  console.log('2/6 Launch studio + MIDI simulation + undo/redo…');
   pageErrors.length = 0;
   await page.goto(`${baseUrl}/index.html`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => Boolean(window.pocketRemixStudio?.midi), null, { timeout: 30000 });
@@ -194,7 +194,7 @@ try {
   check(profileResult.beforePanic >= 1, 'No sampler voice before panic');
   check(profileResult.afterPanic === 0, 'Panic did not release sampler voices');
 
-  console.log('3/5 MIDI view DOM + rendering…');
+  console.log('3/6 MIDI view DOM + rendering…');
   await page.click('.tab-btn[data-view="midi"]');
   await page.waitForSelector('#view-midi.active');
   const midiDom = await page.evaluate(() => ({
@@ -728,7 +728,7 @@ try {
   }
   console.log('   PASS — launch, demo, MIDI routing, undo/redo, virtual surface, mapping editor, Learn, sampler, panic, project round-trip, multi-song scenes and reload persistence.');
 
-  console.log('4/5 Mock Web MIDI input: LX25+ detection, note events, disconnect panic, reconnect, CC 120…');
+  console.log('4/6 Mock Web MIDI input: LX25+ detection, note events, disconnect panic, reconnect, CC 120…');
   const midiContext = await browser.newContext({
     viewport: { width: 1440, height: 960 },
     serviceWorkers: 'block'
@@ -1062,7 +1062,7 @@ try {
   await midiContext.close();
   console.log('   PASS — mock Impact LX25+ detection, hardware-path pad/note routing, disconnect panic, reconnect, CC 120, soft takeover on knob/fader and all relative encoder modes.');
 
-  console.log('5/5 Native iOS shell bridge: Core MIDI fallback, Now Playing, remote commands, Files exports…');
+  console.log('5/6 Native iOS shell bridge: Core MIDI fallback, Now Playing, remote commands, Files exports…');
   const iosContext = await browser.newContext({
     viewport: { width: 390, height: 844 },
     serviceWorkers: 'block'
@@ -1086,7 +1086,7 @@ try {
       isNative: true,
       platform: 'ios',
       bridgeVersion: 1,
-      appVersion: '2.4.0',
+      appVersion: '2.5.0',
       setNowPlaying(info) { state.nowPlaying.push(info || {}); },
       beginDownload(filename) { state.downloads.push(String(filename || '')); },
       onRemoteCommand(handler) {
@@ -1143,7 +1143,7 @@ try {
       desktopInfo: document.getElementById('desktopInfoLine')?.textContent || ''
     };
   });
-  check(iosInitial.native && iosInitial.appVersion === '2.4.0', 'Native iOS bridge was not detected');
+  check(iosInitial.native && iosInitial.appVersion === '2.5.0', 'Native iOS bridge was not detected');
   check(iosInitial.backend === 'coremidi' && iosInitial.nativeBackend, `MIDI did not fall back to native Core MIDI: ${iosInitial.backend}`);
   check(iosInitial.supported && iosInitial.connected && iosInitial.selectedInputId === 'coremidi:in:1', 'Native Core MIDI input was not auto-connected');
   check(iosInitial.selectedInputName === 'Impact LX25+' && iosInitial.lx25, `Native LX25+ input was not detected: ${iosInitial.selectedInputName}`);
@@ -1234,6 +1234,303 @@ try {
   }
   await iosContext.close();
   console.log('   PASS — native iOS shell bridge: Core MIDI fallback input/output, Now Playing metadata, remote transport commands and Files export filename hints.');
+
+  console.log('6/6 Stem cache management: sizes, hash linking, reference warnings, row Delete and Clear all…');
+  const cacheContext = await browser.newContext({
+    viewport: { width: 1440, height: 960 },
+    serviceWorkers: 'block'
+  });
+  const cachePage = await cacheContext.newPage();
+  const cacheErrors = [];
+  cachePage.on('pageerror', (err) => cacheErrors.push(String(err)));
+  await cachePage.addInitScript(() => {
+    const fullHash = 'c1'.repeat(32);
+    const legacyPrefix = 'f9'.repeat(10);
+    const legacyFullHash = legacyPrefix + 'f9'.repeat(22);
+    const serverOnlyHash = 'e3'.repeat(32);
+    const serverOnlyPrefix = serverOnlyHash.slice(0, 20);
+    const mock = {
+      items: [
+        {
+          id: `${fullHash.slice(0, 20)}-htdemucs`, name: 'Shared Song', model: 'htdemucs', device: 'cuda',
+          hash: fullHash, hash_prefix: fullHash.slice(0, 20), created_at: 1700000000, updated_at: 1700000100,
+          size_bytes: 5000, cache_bytes: 4096,
+          stem_bytes: { vocals: 1024, drums: 1024, bass: 1024, other: 1024 },
+          library_path: 'Music/shared.mp3'
+        },
+        {
+          id: `${legacyPrefix}-htdemucs`, name: 'Legacy Song', model: 'htdemucs', device: 'cached',
+          hash: '', hash_prefix: legacyPrefix, created_at: 1699990000, updated_at: 1699990100,
+          size_bytes: 4000, cache_bytes: 2048,
+          stem_bytes: { vocals: 512, drums: 512, bass: 512, other: 512 },
+          library_path: 'Music/legacy.mp3'
+        },
+        {
+          id: `${serverOnlyPrefix}-htdemucs`, name: 'Server Only', model: 'htdemucs', device: 'cuda',
+          hash: serverOnlyHash, hash_prefix: serverOnlyPrefix, created_at: 1700001000, updated_at: 1700001100,
+          size_bytes: 3000, cache_bytes: 1024,
+          stem_bytes: { vocals: 256, drums: 256, bass: 256, other: 256 },
+          library_path: 'Music/server-only.mp3'
+        }
+      ],
+      calls: [],
+      confirms: []
+    };
+    window.__cacheMock = mock;
+    window.__cacheSeeds = { fullHash, legacyPrefix, legacyFullHash, serverOnlyHash };
+    localStorage.setItem('prs_server_url_v1', 'http://mock.prs');
+    localStorage.setItem('prs_offline_library_v1', JSON.stringify([
+      { id: 'local:aaa:1100', name: 'Shared Song', size: 1100, type: 'audio/mpeg', hash: fullHash, addedAt: 1, duration: 12, bpm: 100, sourceType: 'ai', sourceLabel: 'Imported file' },
+      { id: 'local:bbb:2200', name: 'Offline Only', size: 2200, type: 'audio/mpeg', hash: 'b4'.repeat(32), addedAt: 2, duration: 20, bpm: 90, sourceType: 'instant', sourceLabel: 'Imported file' },
+      { id: 'local:legacy:3300', name: 'Legacy Song', size: 3300, type: 'audio/mpeg', hash: legacyFullHash, addedAt: 3, duration: 30, bpm: 95, sourceType: 'ai', sourceLabel: 'Imported file' }
+    ]));
+    localStorage.setItem('prs_sessions_v1', JSON.stringify([
+      {
+        id: 'sess-club', name: 'Club Edit', savedAt: 1700000000000,
+        track: {
+          name: 'Shared Song', origin: 'offline', sourceType: 'ai', offlineId: 'local:aaa:1100',
+          serverPath: 'Music/shared.mp3', hash: fullHash, mime: 'audio/mpeg', size: 1100
+        },
+        grid: { bpm: 100, beatOffset: 0 }, mix: {}, quantize: 1, loop: null, cues: [], pads: {},
+        activeBank: 'loops', activeTarget: 'mix'
+      }
+    ]));
+    localStorage.setItem('prs_project_v1', JSON.stringify({
+      name: 'Live Set', activeSongId: 'song-live',
+      songs: [
+        {
+          id: 'song-live', name: 'Live Opener', createdAt: 1700000000000,
+          track: {
+            name: 'Legacy Song', origin: 'offline', sourceType: 'ai', offlineId: 'local:legacy:3300',
+            serverPath: 'Music/legacy.mp3', hash: legacyFullHash, mime: 'audio/mpeg', size: 3300,
+            stemCache: { offlineId: 'local:legacy:3300', serverPath: 'Music/legacy.mp3', hash: legacyFullHash }
+          },
+          grid: { bpm: 100, beatOffset: 0 }, mix: {}, quantize: 1, loop: null, cues: [], pads: {},
+          activeBank: 'loops', activeTarget: 'mix', scenes: [], activeScene: -1
+        }
+      ]
+    }));
+    window.confirm = (message) => {
+      mock.confirms.push(String(message || ''));
+      return window.__cacheConfirmResult !== false;
+    };
+    const jsonResponse = (body, status = 200) => new Response(JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' }
+    });
+    window.fetch = async (input, init = {}) => {
+      const url = typeof input === 'string' ? input : String(input?.url || input);
+      const method = String(init?.method || 'GET').toUpperCase();
+      mock.calls.push({ method, url });
+      let parsed;
+      try { parsed = new URL(url, location.href); } catch (_) { return jsonResponse({ detail: 'Bad URL' }, 400); }
+      if (parsed.origin !== 'http://mock.prs') return jsonResponse({ detail: 'Not mocked' }, 404);
+      const path = parsed.pathname;
+      if (path === '/api/health') {
+        return jsonResponse({ status: 'ok', model: 'htdemucs', demucs_available: true, queue: 0, gpu_name: 'Mock GPU', device: 'cuda' });
+      }
+      if (path === '/api/library' && method === 'GET') {
+        return jsonResponse({ root: '/mock/music', count: 0, items: [] });
+      }
+      if (path === '/api/cache' && method === 'GET') {
+        const total = mock.items.reduce((sum, item) => sum + (item.cache_bytes || 0), 0);
+        return jsonResponse({ cache_dir: '/mock/cache', count: mock.items.length, total_bytes: total, items: mock.items });
+      }
+      if (path === '/api/cache' && method === 'DELETE') {
+        const removed = mock.items.length;
+        const freed = mock.items.reduce((sum, item) => sum + (item.cache_bytes || 0), 0);
+        mock.items = [];
+        return jsonResponse({ ok: true, removed, freed_bytes: freed });
+      }
+      if (path.startsWith('/api/cache/') && method === 'DELETE') {
+        const id = decodeURIComponent(path.slice('/api/cache/'.length));
+        const idx = mock.items.findIndex((item) => item.id === id);
+        if (idx < 0) return jsonResponse({ detail: 'Cache entry not found.' }, 404);
+        const [removed] = mock.items.splice(idx, 1);
+        return jsonResponse({ ok: true, id, freed_bytes: removed.cache_bytes || 0 });
+      }
+      return jsonResponse({ detail: 'Not mocked' }, 404);
+    };
+  });
+  await cachePage.goto(`${baseUrl}/index.html`, { waitUntil: 'domcontentloaded' });
+  await cachePage.waitForFunction(() => Boolean(window.pocketRemixStudio?.midi), null, { timeout: 30000 });
+  await cachePage.click('.tab-btn[data-view="library"]');
+  await cachePage.waitForSelector('#view-library.active');
+  const waitCacheIdle = async (expectedRows) => {
+    const cond = (rows) => {
+      const api = window.pocketRemixStudio;
+      const state = api?.state;
+      return Boolean(state?.serverOk && state?.serverCache?.loaded && !state?.cacheBusy && !state?.cacheRefreshPromise &&
+        api.cacheRows().length === rows);
+    };
+    await cachePage.waitForFunction(cond, expectedRows, { timeout: 20000 });
+    await cachePage.waitForTimeout(250);
+    await cachePage.waitForFunction(cond, expectedRows, { timeout: 5000 });
+  };
+  await waitCacheIdle(4);
+
+  const cacheInitial = await cachePage.evaluate(() => {
+    const api = window.pocketRemixStudio;
+    return {
+      rows: api.cacheRows().map((row) => ({
+        key: row.key, title: row.title, hash: row.hash, hashPrefix: row.hashPrefix,
+        offlineBytes: row.offlineBytes, serverBytes: row.serverBytes, totalBytes: row.totalBytes,
+        serverIds: row.serverEntries.map((entry) => entry.id),
+        hasOffline: Boolean(row.offline)
+      })),
+      cacheCount: document.getElementById('cacheCount')?.textContent || '',
+      offlineSize: document.getElementById('offlineCacheSize')?.textContent || '',
+      offlineDetail: document.getElementById('offlineCacheDetail')?.textContent || '',
+      serverSize: document.getElementById('serverCacheSize')?.textContent || '',
+      serverDetail: document.getElementById('serverCacheDetail')?.textContent || '',
+      totalSize: document.getElementById('totalCacheSize')?.textContent || '',
+      cacheNote: document.getElementById('cacheNote')?.textContent || '',
+      itemTitles: Array.from(document.querySelectorAll('#cacheList .cache-item strong')).map((el) => el.textContent),
+      refNotes: Array.from(document.querySelectorAll('#cacheList .cache-ref')).map((el) => el.textContent),
+      deleteButtons: Array.from(document.querySelectorAll('#cacheList [data-cache-delete]')).map((el) => el.dataset.cacheDelete),
+      clearDisabled: document.getElementById('btnClearServerCache')?.disabled,
+      refreshDisabled: document.getElementById('btnServerCacheRefresh')?.disabled,
+      serverCache: api.state.serverCache
+    };
+  });
+  const cacheSeeds = await cachePage.evaluate(() => window.__cacheSeeds);
+  const sharedServerId = `${cacheSeeds.fullHash.slice(0, 20)}-htdemucs`;
+  const legacyServerId = `${cacheSeeds.legacyPrefix}-htdemucs`;
+  check(cacheInitial.rows.length === 4 &&
+    JSON.stringify(cacheInitial.itemTitles) === JSON.stringify(['Legacy Song', 'Offline Only', 'Server Only', 'Shared Song']),
+    `Cache rows are wrong: ${JSON.stringify(cacheInitial.itemTitles)}`);
+  const sharedRow = cacheInitial.rows.find((row) => row.title === 'Shared Song');
+  check(sharedRow && sharedRow.hasOffline && sharedRow.offlineBytes === 1100 && sharedRow.serverBytes === 4096 && sharedRow.totalBytes === 5196 &&
+    sharedRow.serverIds.length === 1 && sharedRow.serverIds[0] === sharedServerId,
+    `Shared Song was not merged by full hash: ${JSON.stringify(sharedRow)}`);
+  const legacyRow = cacheInitial.rows.find((row) => row.title === 'Legacy Song');
+  check(legacyRow && legacyRow.hasOffline && legacyRow.offlineBytes === 3300 && legacyRow.serverBytes === 2048 && legacyRow.totalBytes === 5348 &&
+    legacyRow.serverIds.length === 1 && legacyRow.serverIds[0] === legacyServerId && legacyRow.hashPrefix === cacheSeeds.legacyPrefix,
+    `Legacy Song was not merged by hash prefix: ${JSON.stringify(legacyRow)}`);
+  const offlineOnlyRow = cacheInitial.rows.find((row) => row.title === 'Offline Only');
+  check(offlineOnlyRow && offlineOnlyRow.hasOffline && offlineOnlyRow.offlineBytes === 2200 && offlineOnlyRow.serverBytes === 0 && offlineOnlyRow.totalBytes === 2200,
+    `Offline Only row is wrong: ${JSON.stringify(offlineOnlyRow)}`);
+  const serverOnlyRow = cacheInitial.rows.find((row) => row.title === 'Server Only');
+  check(serverOnlyRow && !serverOnlyRow.hasOffline && serverOnlyRow.offlineBytes === 0 && serverOnlyRow.serverBytes === 1024 && serverOnlyRow.totalBytes === 1024,
+    `Server Only row is wrong: ${JSON.stringify(serverOnlyRow)}`);
+  check(cacheInitial.cacheCount === '4 songs', `Unexpected cache count label: ${cacheInitial.cacheCount}`);
+  check(cacheInitial.offlineSize === '6 KB' && /^3 tracks/.test(cacheInitial.offlineDetail),
+    `Offline summary is wrong: ${cacheInitial.offlineSize} / ${cacheInitial.offlineDetail}`);
+  check(cacheInitial.serverSize === '7 KB' && /^3 cached on PC/.test(cacheInitial.serverDetail) && /\/mock\/cache/.test(cacheInitial.serverDetail),
+    `Server summary is wrong: ${cacheInitial.serverSize} / ${cacheInitial.serverDetail}`);
+  check(cacheInitial.totalSize === '13 KB', `Total size is wrong: ${cacheInitial.totalSize}`);
+  check(/\/mock\/cache/.test(cacheInitial.cacheNote) && /hash/.test(cacheInitial.cacheNote), 'Cache note is missing the server cache folder or hash linking');
+  check(cacheInitial.clearDisabled === false && cacheInitial.refreshDisabled === false, 'Cache buttons should be enabled');
+  check(cacheInitial.refNotes.some((text) => /saved session “Club Edit”/.test(text)) &&
+    cacheInitial.refNotes.some((text) => /project song “Live Opener”/.test(text)),
+    `Reference notes are missing saved session/project names: ${JSON.stringify(cacheInitial.refNotes)}`);
+
+  // Cancel Clear all first: nothing may be deleted or requested.
+  const callsBeforeCancel = await cachePage.evaluate(() => {
+    window.__cacheConfirmResult = false;
+    return window.__cacheMock.calls.length;
+  });
+  await cachePage.click('#btnClearServerCache');
+  const afterCancel = await cachePage.evaluate(() => ({
+    confirms: window.__cacheMock.confirms.slice(),
+    calls: window.__cacheMock.calls.length,
+    rows: window.pocketRemixStudio.cacheRows().length,
+    offlineMeta: JSON.parse(localStorage.getItem('prs_offline_library_v1') || '[]').length,
+    offlineLibraryRows: document.querySelectorAll('#offlineLibrary .list-item').length
+  }));
+  check(afterCancel.confirms.length === 1 && /Clear all cached stems\?/.test(afterCancel.confirms[0]) &&
+    /Live Opener/.test(afterCancel.confirms[0]) && /hash links/.test(afterCancel.confirms[0]),
+    `Clear-all confirmation is missing the reference warning: ${JSON.stringify(afterCancel.confirms)}`);
+  check(afterCancel.calls === callsBeforeCancel && afterCancel.rows === 4 && afterCancel.offlineMeta === 3 && afterCancel.offlineLibraryRows === 3,
+    `Cancelling Clear all changed the cache: ${JSON.stringify(afterCancel)}`);
+
+  // Row Delete removes offline audio + matching server cache, but keeps session/project hash links.
+  await cachePage.evaluate(() => { window.__cacheConfirmResult = true; });
+  await cachePage.click('#cacheList [data-cache-delete="offline:local:aaa:1100"]');
+  await waitCacheIdle(3);
+  const afterDelete = await cachePage.evaluate(() => {
+    const api = window.pocketRemixStudio;
+    const file = api.buildProjectFile();
+    return {
+      confirm: window.__cacheMock.confirms[1] || '',
+      showsFallback: window.__cacheMock.confirms.length === 2,
+      calls: window.__cacheMock.calls,
+      serverItems: window.__cacheMock.items.map((item) => item.id),
+      rows: api.cacheRows().map((row) => ({ key: row.key, title: row.title, totalBytes: row.totalBytes, serverIds: row.serverEntries.map((entry) => entry.id), hasOffline: Boolean(row.offline) })),
+      offlineMeta: JSON.parse(localStorage.getItem('prs_offline_library_v1') || '[]').map((item) => item.id),
+      countLabel: document.getElementById('cacheCount')?.textContent || '',
+      totalSize: document.getElementById('totalCacheSize')?.textContent || '',
+      projectStemHash: file.project?.songs?.[0]?.track?.stemCache?.hash || '',
+      projectSongHash: file.project?.songs?.[0]?.track?.hash || '',
+      sessionHash: file.sessions?.[0]?.track?.hash || '',
+      sessionOfflineId: file.sessions?.[0]?.track?.offlineId || ''
+    };
+  });
+  check(afterDelete.showsFallback && /Referenced by saved session “Club Edit”/.test(afterDelete.confirm) &&
+    /keeps? their hash links|hash links/.test(afterDelete.confirm) && /not touched/.test(afterDelete.confirm) &&
+    /1 KB of offline audio/.test(afterDelete.confirm) && /4 KB of cached stems/.test(afterDelete.confirm),
+    `Row Delete confirmation did not warn about references: ${afterDelete.confirm}`);
+  check(afterDelete.calls.some((call) => call.method === 'DELETE' && call.url === `http://mock.prs/api/cache/${sharedServerId}`),
+    `Row Delete did not call the server cache API: ${JSON.stringify(afterDelete.calls)}`);
+  check(afterDelete.serverItems.length === 2 && !afterDelete.serverItems.includes(sharedServerId),
+    `Deleted server cache is still in the mock: ${JSON.stringify(afterDelete.serverItems)}`);
+  check(afterDelete.rows.length === 3 && !afterDelete.rows.some((row) => row.title === 'Shared Song') &&
+    afterDelete.rows.some((row) => row.title === 'Legacy Song' && row.serverIds.length === 1),
+    `After Delete rows are wrong: ${JSON.stringify(afterDelete.rows)}`);
+  check(afterDelete.offlineMeta.length === 2 && !afterDelete.offlineMeta.includes('local:aaa:1100') &&
+    afterDelete.offlineMeta.includes('local:legacy:3300') && afterDelete.offlineMeta.includes('local:bbb:2200'),
+    `Offline metadata after Delete is wrong: ${JSON.stringify(afterDelete.offlineMeta)}`);
+  check(afterDelete.countLabel === '3 songs' && afterDelete.totalSize === '8 KB',
+    `Cache summary did not update after Delete: ${afterDelete.countLabel} / ${afterDelete.totalSize}`);
+  check(afterDelete.projectStemHash === cacheSeeds.legacyFullHash && afterDelete.projectSongHash === cacheSeeds.legacyFullHash &&
+    afterDelete.sessionHash === cacheSeeds.fullHash && afterDelete.sessionOfflineId === 'local:aaa:1100',
+    `Saved-session/project hash links changed after cache deletion: ${JSON.stringify(afterDelete)}`);
+
+  // Clear all cached stems: offline audio + server stems go, project/session hash links stay.
+  await cachePage.click('#btnClearServerCache');
+  await waitCacheIdle(0);
+  const afterClear = await cachePage.evaluate(() => {
+    const api = window.pocketRemixStudio;
+    const file = api.buildProjectFile();
+    return {
+      confirms: window.__cacheMock.confirms,
+      calls: window.__cacheMock.calls,
+      rows: api.cacheRows().length,
+      serverItems: window.__cacheMock.items.length,
+      offlineMeta: JSON.parse(localStorage.getItem('prs_offline_library_v1') || '[]').length,
+      offlineLibraryText: document.getElementById('offlineLibrary')?.textContent || '',
+      countLabel: document.getElementById('cacheCount')?.textContent || '',
+      offlineSize: document.getElementById('offlineCacheSize')?.textContent || '',
+      offlineDetail: document.getElementById('offlineCacheDetail')?.textContent || '',
+      serverSize: document.getElementById('serverCacheSize')?.textContent || '',
+      serverDetail: document.getElementById('serverCacheDetail')?.textContent || '',
+      totalSize: document.getElementById('totalCacheSize')?.textContent || '',
+      listText: document.getElementById('cacheList')?.textContent || '',
+      clearDisabled: document.getElementById('btnClearServerCache')?.disabled,
+      projectStemHash: file.project?.songs?.[0]?.track?.stemCache?.hash || '',
+      sessionHash: file.sessions?.[0]?.track?.hash || ''
+    };
+  });
+  check(afterClear.confirms.length === 3, `Expected three confirmations: ${JSON.stringify(afterClear.confirms)}`);
+  check(/Clear all cached stems\?/.test(afterClear.confirms[2]) && /Live Opener/.test(afterClear.confirms[2]) && /hash links/.test(afterClear.confirms[2]),
+    `Clear-all confirmation did not warn about project references: ${afterClear.confirms[2]}`);
+  check(afterClear.calls.some((call) => call.method === 'DELETE' && call.url === 'http://mock.prs/api/cache'),
+    'Clear all did not call DELETE /api/cache');
+  check(afterClear.rows === 0 && afterClear.serverItems === 0 && afterClear.offlineMeta === 0,
+    `Cache was not fully cleared: ${JSON.stringify(afterClear)}`);
+  check(afterClear.countLabel === '0 songs' && afterClear.offlineSize === '0 B' && afterClear.offlineDetail === '0 tracks in browser storage' &&
+    afterClear.serverSize === '0 B' && afterClear.totalSize === '0 B',
+    `Cache summary is wrong after Clear all: ${JSON.stringify(afterClear)}`);
+  check(/No cached stems yet/.test(afterClear.listText) && /No imported tracks yet/.test(afterClear.offlineLibraryText) && afterClear.clearDisabled === true,
+    'Empty cache/offline state is wrong after Clear all');
+  check(afterClear.projectStemHash === cacheSeeds.legacyFullHash && afterClear.sessionHash === cacheSeeds.fullHash,
+    'Saved-session/project hash links were not kept after clearing caches');
+
+  if (cacheErrors.length) {
+    throw new Error(`Page errors during stem cache checks:\n${cacheErrors.join('\n')}`);
+  }
+  await cacheContext.close();
+  console.log('   PASS — cache sizes, full/prefix hash merging, reference warnings, row Delete (offline + server) and Clear all keep session/project hash links.');
   console.log('All end-to-end checks passed.');
 } finally {
   await browser.close().catch(() => {});

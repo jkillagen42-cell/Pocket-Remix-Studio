@@ -106,8 +106,11 @@ If you need a public URL, `tailscale funnel 8000` exposes the local server over 
 - `GET /api/health` — status, model, device, CUDA/GPU, Torch/Demucs versions, FFmpeg, queue depth.
 - `POST /api/separate` — multipart `file` (and optional `name`). Returns a job (`202` queued/processing, `200` cached done).
 - `POST /api/separate-library` — JSON `{ "path": "relative/path/in/library" }`; separates a server-library file without uploading it.
-- `GET /api/jobs/{id}` — status, progress, error, stem URLs.
+- `GET /api/jobs/{id}` — status, progress, error, stem URLs, plus `hash`, `hash_prefix` and `library_path` cache-reference hints.
 - `GET /api/jobs/{id}/stems/{stem}.wav` — `vocals`, `drums`, `bass`, or `other` WAV.
+- `GET /api/cache` — list completed stem caches: `cache_dir`, `count`, `total_bytes` and `items` with `id`, `name`, `hash`, `hash_prefix`, `cache_bytes`, per-stem `stem_bytes` and `library_path`.
+- `DELETE /api/cache/{id}` — delete one cached job folder and its in-memory entry; returns `{ "ok": true, "id": "...", "freed_bytes": N }`. `400` for an invalid id, `404` when missing, `409` while that song is still queued/processing. Failed jobs can be deleted too; uploads are not touched.
+- `DELETE /api/cache` — delete every cached job folder and entry that is not queued/processing; returns `{ "ok": true, "removed": N, "freed_bytes": N }`. Active job folders are skipped, and uploaded originals in `data/uploads` are kept.
 - `GET /api/library` — list audio files in `PRS_MUSIC_DIR`.
 - `GET /api/library/track?path=...` — stream a library file (supports range requests through FileResponse).
 - `/` — the PWA itself when `PRS_SERVE_PWA=1`.
@@ -117,6 +120,7 @@ If you need a public URL, `tailscale funnel 8000` exposes the local server over 
 - Job id = first 20 hex chars of the file's SHA-256 + model name.
 - Cache: `server/data/cache/<job-id>/{vocals,drums,bass,other}.wav` + `meta.json`.
 - Starting the server loads completed cache entries, so they remain instant cache hits after a reboot.
+- Job and cache responses carry the full content `hash` plus a 20-character `hash_prefix` (the first 20 hex chars of the SHA-256; legacy cache entries without a stored hash use the job-id prefix). The app shows one **Music → Stem cache** row per song by matching offline audio and server caches on that content hash, with offline/server sizes, reference warnings for saved sessions/projects/loaded track, per-row **Delete** and **Clear all cached stems**. Project and session `stemCache` links are never rewritten by deletion; re-import or re-preprocess the same file to reconnect them.
 - In the app, when Neural mode is selected and you import several files, the first is uploaded and awaited; the rest are uploaded and queued in the background. The **Preprocessing Queue** panel lists each job's state.
 - In the Server Music Library, **Preprocess** sends the file path directly to the server and caches the stems. Later **Load** of that file hits the cache.
 - Queued jobs are in memory only; if the server restarts mid-queue, re-import those files (their cache, if finished, remains).

@@ -141,6 +141,7 @@ def _job_dir(job_id: str) -> Path:
 
 
 def _public_job(job: dict[str, Any]) -> dict[str, Any]:
+    job_hash = str(job.get("hash") or "")
     return {
         "id": job["id"],
         "status": job["status"],
@@ -154,6 +155,9 @@ def _public_job(job: dict[str, Any]) -> dict[str, Any]:
         "updated_at": job.get("updated_at"),
         "cached": bool(job.get("cached", False)),
         "size_bytes": job.get("size_bytes"),
+        "hash": job_hash,
+        "hash_prefix": (job_hash or str(job.get("id") or "").split("-")[0])[:20],
+        "library_path": job.get("library_path") or "",
         "queue_position": job.get("queue_position"),
         "stems": {k: f"/api/jobs/{quote(job['id'])}/stems/{k}.wav" for k in STEMS} if job.get("status") == "done" else {},
     }
@@ -198,6 +202,8 @@ def _load_cached_jobs() -> None:
                 "updated_at": meta.get("updated_at", time.time()),
                 "cached": True,
                 "size_bytes": meta.get("size_bytes"),
+                "hash": meta.get("hash") or "",
+                "library_path": meta.get("library_path") or "",
                 "_source_path": None,
                 "_job_dir": meta_path.parent,
             }
@@ -434,6 +440,7 @@ def _run_demucs(job_id: str) -> None:
                 "id": job_id, "name": job.get("name"), "model": MODEL, "device": device,
                 "created_at": job.get("created_at", time.time()), "updated_at": time.time(),
                 "size_bytes": job.get("size_bytes"), "fallback_attempt": attempt_index,
+                "hash": job.get("hash") or "", "library_path": job.get("library_path") or "",
             }
             try:
                 (out_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
@@ -568,7 +575,7 @@ def _serve_job_if_available(job_id: str) -> Optional[JSONResponse]:
     return None
 
 
-def _start_job(job_id: str, *, source_path: Path, name: str, size_bytes: int, library_path: Optional[str] = None) -> JSONResponse:
+def _start_job(job_id: str, *, source_path: Path, name: str, size_bytes: int, hash: str = "", library_path: Optional[str] = None) -> JSONResponse:
     incoming = _get_job(job_id)
     if incoming is not None:
         if incoming.get("status") == "done":
@@ -588,6 +595,7 @@ def _start_job(job_id: str, *, source_path: Path, name: str, size_bytes: int, li
         "message": "Waiting for the local GPU queue", "name": name, "model": MODEL,
         "device": _resolve_device(), "created_at": now, "updated_at": now,
         "cached": False, "size_bytes": size_bytes, "queue_position": None,
+        "hash": hash,
         "_source_path": source_path, "_job_dir": _job_dir(job_id),
         "library_path": library_path,
     }
@@ -596,6 +604,92 @@ def _start_job(job_id: str, *, source_path: Path, name: str, size_bytes: int, li
     _enqueue_job(job_id)
     _set_queue_positions()
     return JSONResponse(_public_job(job), status_code=202)
+
+
+def _safe_cache_id(job_id: str) -> Optional[str]:
+    value = str(job_id or "").strip()
+    if not value or len(value) > 120:
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", value):
+        return None
+    if ".." in value:
+        return None
+    try:
+        (CACHE_DIR / value).resolve().relative_to(CACHE_DIR.resolve())
+    except Exception:
+        return None
+    return value
+
+
+def _dir_size_bytes(path: Path) -> int:
+    total = 0
+    try:
+        for item in path.rglob("*"):
+            try:
+                if item.is_file():
+                    total += item.stat().st_size
+            except Exception:
+                continue
+    except Exception:
+        return 0
+    return int(total)
+
+
+def _stem_sizes(out_dir: Path) -> dict[str, int]:
+    sizes: dict[str, int] = {}
+    for key in STEMS:
+        try:
+            path = out_dir / f"{key}.wav"
+            sizes[key] = path.stat().st_size if path.is_file() else 0
+        except Exception:
+            sizes[key] = 0
+    return sizes
+
+
+def _cache_entry_for_job(job: dict[str, Any]) -> Optional[dict[str, Any]]:
+    if not job or job.get("status") != "done":
+        return None
+    job_id = str(job.get("id") or "")
+    if not job_id:
+        return None
+    out_dir = _job_dir(job_id)
+    stem_bytes = _stem_sizes(out_dir)
+    if not stem_bytes or any(value <= 0 for value in stem_bytes.values()):
+        return None
+    job_hash = str(job.get("hash") or "")
+    prefix = (job_hash or job_id.split("-")[0])[:20]
+    return {
+        "id": job_id,
+        "name": job.get("name") or "Cached track",
+        "model": job.get("model", MODEL),
+        "device": job.get("device") or "cached",
+        "hash": job_hash,
+        "hash_prefix": prefix,
+        "created_at": job.get("created_at"),
+        "updated_at": job.get("updated_at"),
+        "source_size_bytes": job.get("size_bytes"),
+        "cache_bytes": _dir_size_bytes(out_dir),
+        "stem_bytes": stem_bytes,
+        "library_path": job.get("library_path") or "",
+    }
+
+
+def _list_cache_entries() -> list[dict[str, Any]]:
+    with JOBS_LOCK:
+        jobs = list(JOBS_STORE.values())
+    entries: list[dict[str, Any]] = []
+    for job in jobs:
+        entry = _cache_entry_for_job(job)
+        if entry is not None:
+            entries.append(entry)
+    entries.sort(key=lambda item: (str(item.get("name") or "").lower(), str(item.get("id") or "")))
+    return entries
+
+
+def _remove_cache_dir(path: Path) -> int:
+    freed = _dir_size_bytes(path)
+    shutil.rmtree(path, ignore_errors=True)
+    return int(freed)
 
 
 @app.post("/api/separate")
@@ -655,7 +749,7 @@ async def separate_upload(file: UploadFile = File(...), name: Optional[str] = Fo
         with contextlib.suppress(Exception):
             tmp_path.unlink(missing_ok=True)
         raise HTTPException(status_code=500, detail=f"Could not store the upload: {exc}") from exc
-    return _start_job(job_id, source_path=final_path, name=original, size_bytes=total, library_path=None)
+    return _start_job(job_id, source_path=final_path, name=original, size_bytes=total, hash=sha, library_path=None)
 
 
 @app.post("/api/separate-library")
@@ -675,7 +769,7 @@ async def separate_library(payload: LibraryRequest) -> JSONResponse:
     existing = _serve_job_if_available(job_id)
     if existing is not None:
         return existing
-    return _start_job(job_id, source_path=path, name=path.stem, size_bytes=size, library_path=payload.path)
+    return _start_job(job_id, source_path=path, name=path.stem, size_bytes=size, hash=sha, library_path=payload.path)
 
 
 @app.get("/api/jobs/{job_id}")
@@ -703,6 +797,70 @@ async def job_stem(job_id: str, stem: str) -> FileResponse:
     if not path.exists():
         raise HTTPException(status_code=404, detail="Stem file is missing from the cache. Run the job again.")
     return FileResponse(path, media_type="audio/wav", filename=f"{job.get('name') or 'track'}-{stem}.wav")
+
+
+@app.get("/api/cache")
+async def cache_list() -> dict[str, Any]:
+    entries = _list_cache_entries()
+    return {
+        "cache_dir": str(CACHE_DIR),
+        "count": len(entries),
+        "total_bytes": sum(int(item.get("cache_bytes") or 0) for item in entries),
+        "items": entries,
+    }
+
+
+@app.delete("/api/cache")
+async def cache_clear() -> dict[str, Any]:
+    with JOBS_LOCK:
+        active_dirs = {
+            str(Path(job.get("_job_dir") or _job_dir(job_id)).resolve())
+            for job_id, job in JOBS_STORE.items()
+            if job.get("status") in ("queued", "processing")
+        }
+        removable_ids = [
+            job_id for job_id, job in JOBS_STORE.items()
+            if job.get("status") not in ("queued", "processing")
+        ]
+    removed = 0
+    freed = 0
+    if CACHE_DIR.exists():
+        for child in sorted(CACHE_DIR.iterdir()):
+            try:
+                if not child.is_dir() or str(child.resolve()) in active_dirs:
+                    continue
+                freed += await asyncio.to_thread(_remove_cache_dir, child)
+                removed += 1
+            except Exception:
+                continue
+    with JOBS_LOCK:
+        for job_id in removable_ids:
+            job = JOBS_STORE.get(job_id)
+            if job and job.get("status") not in ("queued", "processing"):
+                JOBS_STORE.pop(job_id, None)
+    return {"ok": True, "removed": removed, "freed_bytes": int(freed)}
+
+
+@app.delete("/api/cache/{job_id}")
+async def cache_delete(job_id: str) -> dict[str, Any]:
+    clean = _safe_cache_id(job_id)
+    if clean is None:
+        raise HTTPException(status_code=400, detail="Invalid cache entry id.")
+    job = _get_job(clean)
+    if job is None:
+        _load_cached_jobs()
+        job = _get_job(clean)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Cache entry not found.")
+    if job.get("status") in ("queued", "processing"):
+        raise HTTPException(status_code=409, detail="A separation for this song is still running; wait for it to finish before deleting its cache.")
+    out_dir = _job_dir(clean)
+    freed = 0
+    if out_dir.exists():
+        freed = await asyncio.to_thread(_remove_cache_dir, out_dir)
+    with JOBS_LOCK:
+        JOBS_STORE.pop(clean, None)
+    return {"ok": True, "id": clean, "freed_bytes": freed}
 
 
 @app.get("/api/library")
