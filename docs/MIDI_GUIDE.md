@@ -1,6 +1,6 @@
 # Pocket Remix Studio — MIDI & Nektar Impact LX25+ Guide
 
-Last reviewed for **v2.2.0**.
+Last reviewed for **v2.3.0**.
 
 > **Hardware testing honesty:** the LX25+ mapping in this guide is built from Nektar's official *Impact LX25+ User Guide* (Pad Map 1 = notes 36–43; User Presets 1/4/5 controller numbers) plus the community Ardour LX transport map (CC 102–107 on channel 16) because the official manual makes the transport buttons programmable but does not print one universal set of transport CCs. **No physical Impact LX25+ was available while building v2.0.0.** Every mapping is editable with MIDI Learn, and a complete virtual LX25+ surface is built into the app so the entire MIDI path can be tested without hardware.
 
@@ -82,6 +82,21 @@ Switch profiles from **MIDI → Active profile**, or with **Program Change** (wh
 | **Universal MIDI** | Any USB MIDI controller | Pads (notes 36–43), keyboard (notes 48–72), pitch bend, mod wheel (CC 1), footswitch (CC 64) and transport CC 102–107 work; knobs/fader must be learned or assigned. |
 
 **New Profile** copies the active profile. Custom profiles can be deleted; the four built-in profiles can be edited and reset but not deleted. Changes to actions, Learn overrides, keyboard zone, encoder mode, soft takeover and profile selection auto-save to `localStorage` immediately (`prs_midi_profiles_v1`, `prs_midi_settings_v1`) and restore on next launch. **Export MIDI Config** saves a JSON backup; the same configuration is also included in portable `.prs.json` project files.
+
+## Project songs and scene chains (v2.3.0)
+
+The mapping editor adds a **Project** action group for multi-song live projects and per-song scene chains. All 22 actions are available on every logical control through the action dropdown; the defaults are unchanged.
+
+| Action | What it does |
+| --- | --- |
+| `project.nextSong` / `project.prevSong` | Load the next/previous song in the live project (wraps around). Needs at least two songs; the song’s audio loads from the demo, Offline Library or local server when it differs from the loaded track. |
+| `project.song:0`–`project.song:7` | Load project song 1–8 directly (out-of-range indexes are ignored). |
+| `scene.next` / `scene.prev` | Launch the next/previous scene in the active song’s chain. With no active scene, `scene.next` launches the first scene and `scene.prev` the last. |
+| `scene.launch:0`–`scene.launch:7` | Launch scene 1–8 in the active song’s chain directly (out-of-range indexes are ignored). |
+
+These are button-style actions: they fire on press, not on release, and they are not continuous. Map them to pads, the footswitch or transport buttons in **MIDI → Mapping editor**. Pad LEDs light a control mapped to `project.song:N` while that song is active, and to `scene.launch:N` while that scene is active. `scene.next`/`scene.prev` and the next/previous-song actions do not have their own LED state.
+
+Scenes store the mixer/FX, quantize, loop, cues, pad banks and active bank/target — not audio or captured samples. Song and scene switches go through the same external-state reset as a project load, so relative encoders and soft takeover re-arm. Song audio is never embedded: manage songs and scenes in **Sessions → Project songs & scenes**; if a song’s track is missing, the switch reports an error and the song keeps its saved state until the audio is re-imported. No physical LX25+ was available to validate these new mappings or their LED feedback on hardware.
 
 ## Relative encoders and soft takeover
 
@@ -249,6 +264,7 @@ Pocket Remix Studio outputs through Chromium/Web Audio to the **OS default audio
 ## Not implemented (honest limits)
 
 - Physical LX25+ hardware verification (no unit available).
+- Physical validation of the v2.3.0 Project/scene MIDI actions and their pad LED feedback (tested with simulated/virtual controls only).
 - NRPN, 14-bit CC pairs, MPE, SysEx, MIDI clock input/follow and MTC sync, mid-play Song Position updates on seeks, MIDI Out mirroring of played notes/pads beyond LED/CC/clock feedback, motorized fader support and configurable relative sensitivity (each relative detent is one CC-scale step).
 - General played-note MIDI Out mirroring; output feedback is limited to pad/knob LEDs, the transport play indicator and clock/transport messages.
 - More than one input at a time (the app listens to one selected input; auto-connect prefers the LX25+).

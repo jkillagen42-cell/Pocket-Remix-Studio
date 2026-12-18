@@ -1,6 +1,6 @@
 # Hardware & Platform Compatibility Report
 
-Scope: **Pocket Remix Studio v2.0.0 desktop expansion, updated for v2.1.0 and v2.2.0** (relative encoder modes/soft takeover; MIDI Out feedback, LED control and clock/transport sync).
+Scope: **Pocket Remix Studio v2.0.0 desktop expansion, updated for v2.1.0, v2.2.0 and v2.3.0** (relative encoder modes/soft takeover; MIDI Out feedback, LED control and clock/transport sync; multi-song projects with scene chains and Project MIDI actions).
 
 > Verification boundary: this report separates what was checked in automated builds/tests from what still needs hands-on checks on the named PCs and the physical Nektar Impact LX25+. **No physical LX25+ was available**, and the automated environment has no Windows 11 or Zorin desktop, no RTX 3060 Ti/RTX 2070, and no audible-speaker session. Do not read “supported” as “tested on your exact hardware”.
 
@@ -45,7 +45,7 @@ There is **no fake plugin/loopback claim**: the app is a regular audio output ap
 | USB MIDI interfaces / hubs, class-compliant keyboards | Should appear as MIDI inputs; one input selected at a time. | Not physically tested. |
 | Network MIDI (rtpMIDI, Apple Network MIDI, Windows MIDI Services virtual ports) | May appear as Web MIDI inputs if the OS exposes them; single input selection applies. | Not tested. |
 
-MIDI limitations: no SysEx, MIDI clock/MTC, MPE, NRPN, 14-bit CC pairs, relative encoders, MIDI Out mirroring or controller LED feedback. Web MIDI requires a secure context; the desktop app serves the UI over the `prs://` secure scheme and grants MIDI permission in its session handler.
+MIDI limitations: no SysEx, MTC, MPE, NRPN, 14-bit CC pairs, MIDI clock input/follow, MIDI Out mirroring of played notes/pads, motorized faders or configurable relative sensitivity. Web MIDI requires a secure context; the desktop app serves the UI over the `prs://` secure scheme and grants MIDI permission in its session handler. Project/scene MIDI actions are button-style mappings; switching songs that need real Offline Library/server audio requires that audio to be present locally or on the configured server, and no physical LX25+ was available to validate the new actions.
 
 ## Packaging and installation
 
@@ -66,6 +66,7 @@ The desktop packages include the static studio files, Electron shell and the opt
 | MIDI profile/routing unit tests (Node) | `npm run test:midi` in CI | — |
 | Relative encoder modes + soft takeover | Node unit tests for decoding/accumulation/pickup and Chromium E2E through the mock hardware path (knob + fader) | Real endless-encoder convention/direction on your controller, physical pickup feel and edge behavior after long sessions |
 | MIDI Out feedback, LED conventions, clock/transport and panic cleanup | Node byte/format/clock/feedback tests and Chromium E2E against a fake MIDI output + simulated output log | Physical controller LED behaviour (pad notes 36–43, knob CC echo, transport CC 106), hardware clock jitter, external gear sync and real panic recovery |
+| Multi-song projects + scene chains (UI/MIDI switching, `.prs.json` v3) | Node tests for the Project action group; Chromium E2E for scene capture/launch, song switching via MIDI and UI rows, `stemCache` preservation, v3 export/import and reload persistence on demo-track references | Switching songs whose audio is in the real Offline Library or on the local server, missing-audio recovery, and physical LX25+ buttons/LEDs mapped to Project actions |
 | Browser DSP + launch + MIDI simulation + mapping editor + undo/redo | `npm run test:e2e` in CI (headless Chromium) | Audible output on real speakers; Safari/WebKit real MIDI permissions |
 | Local server API (health, library, traversal, CORS, missing-Demucs errors) | `pytest tests/server` in CI | Real Demucs CUDA job on RTX 3060 Ti and RTX 2070 |
 | Windows NSIS + portable build | CI windows-latest (build + artifact upload passed in v2.0.0 CI) | Launch on the 5950X/3060 Ti PC, SmartScreen behavior, Voicemeeter routing, voice/audio output, LX25+ |
@@ -73,7 +74,7 @@ The desktop packages include the static studio files, Electron shell and the opt
 | Electron shell boot, `prs://` protocol, preload/IPC bridge | Linux CI Electron smoke test under Xvfb (`PRS_SMOKE=1`) requires the renderer/MIDI globals, calls `getInfo`/`getServerStatus`, fetches `sw.js` and CSS over `prs://` | Unpacked Windows Electron launch, real audio device initialization and packaged (asar) smoke run on target PCs |
 | Electron Web MIDI permission path | Code review + desktop E2E of UI (browser mode) | Plug LX25+ into the packaged desktop app and confirm it appears and plays |
 | One-click server install/start/stop | Code review; scripts reviewed | First-run PyTorch install, start on both PCs, Python/FFmpeg prerequisite errors |
-| Browser E2E: project export/import round-trip, reload persistence, mock Web MIDI pad/note, disconnect panic, reconnect, CC 120 | `npm run test:e2e` in CI (headless Chromium) | Actual `.prs.json` file picker/download and pending different-track import; physical device hot-plug |
+| Browser E2E: project export/import round-trip, multi-song/scene-chain switching, reload persistence, mock Web MIDI pad/note, disconnect panic, reconnect, CC 120 | `npm run test:e2e` in CI (headless Chromium) | Actual `.prs.json` file picker/download, non-demo song switching (Offline Library/server audio), pending different-track import and physical device hot-plug |
 | iPhone 11 PWA regression | Initial v1.0 checks; E2E tests the same modules in Chromium | Safari regression after new UI (6-tab bar, MIDI view, project files) |
 
 ## Known platform limits (not faked)

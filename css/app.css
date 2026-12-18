@@ -877,6 +877,24 @@ input[type="range"]:focus-visible { outline: 2px solid var(--cyan); outline-offs
   .midi-mappings, .midi-monitor { max-height: 280px; }
   .desktop-log { max-height: 150px; }
 }
+/* ---------- Multi-song project + scene chain ---------- */
+.project-panel .button-row.compact { margin-top: 0; gap: 5px; }
+.project-columns { margin-top: 12px; margin-bottom: 0; }
+.project-column { min-width: 0; }
+.project-subhead { align-items: center; margin-bottom: 6px; }
+.project-subhead .subhead { margin-top: 0; margin-bottom: 0; }
+.project-subhead .mini-btn { min-height: 30px; padding: 0 8px; font-size: 10px; }
+.project-song-name { margin: 0 0 6px; color: var(--muted); font-size: 11px; }
+.project-song-name strong { color: var(--text); }
+.project-art { font-family: var(--mono); font-size: 10px; font-weight: 800; color: var(--cyan); }
+.project-song-item.active, .project-scene-item.active {
+  border-color: rgba(57, 213, 242, 0.45);
+  background: rgba(57, 213, 242, 0.08);
+}
+.project-scene-item .list-actions { gap: 3px; }
+.project-scene-item .list-actions .mini-btn { padding: 0 7px; }
+.project-note { margin-top: 8px; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
 }

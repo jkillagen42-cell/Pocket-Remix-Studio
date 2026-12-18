@@ -38,7 +38,8 @@ Connect a Nektar **Impact LX25+** over USB (Pad Map 1; hardware Presets 1/4/5 ar
 - **Virtual LX25+ surface**: 6 transport buttons, 8 pads, 25 chromatic keys, 8 knobs, fader, pitch bend, mod wheel and footswitch using the same simulated MIDI path as hardware, so everything can be tested without a controller.
 - **Chromatic sampler**: first captured sample pitched from C4, or a built-in three-oscillator synth; 12 voices with oldest-voice stealing, velocity, vibrato and ±2 semitone pitch bend.
 - **Desktop workstation**: Windows 11 x64 installer/portable, Linux AppImage/deb, secure local protocol, Web MIDI permissions, background audio, one-click local server install/start/stop with log, OS sound-settings shortcut, detected audio outputs, fullscreen. Audio follows the OS default route (Voicemeeter on Windows, PipeWire/PulseAudio/ALSA on Linux); no ASIO/Voicemeeter API or fake loopback.
-- **Portable project files & undo/redo**: `.prs.json` export/import of current remix, sessions, preferences and MIDI profiles/settings (audio is not embedded), Redo beside Undo, and continuous MIDI knob/fader gestures grouped into one undo step.
+- **Multi-song projects & scene chains**: Sessions → Project songs & scenes keeps an ordered set of songs, each with its own track reference, mixer/FX, quantize, loop, cues, pad banks and up to 32 named scene snapshots. Switch songs and launch/reorder scenes from the UI or new Project MIDI mappings (`project.nextSong`, `project.song:0–7`, `scene.next`, `scene.launch:0–7`); the live project auto-saves on-device. Song audio stays in the Offline Library or local server.
+- **Portable project files & undo/redo**: `.prs.json` v3 export/import of the multi-song project + scene chains, saved sessions, preferences and MIDI profiles/settings (audio is not embedded; `stemCache` hints travel with songs and v2 single-song files still import), Redo beside Undo, and continuous MIDI knob/fader gestures grouped into one undo step.
 - **Four-stem mixing console**: Vocals, Drums, Bass and Other with large touch faders, mute, solo, post-fader animated meters, interactive waveform, play/pause/seek/restart, master fader and master meter.
 - **Independent key lock**: native playback rate controls tempo; an AudioWorklet granular pitch shifter compensates pitch so the Pitch slider works in semitones without changing BPM. If AudioWorklet cannot load, the UI falls back to turntable-linked tempo/pitch and says so.
 - **BPM and beat grid**: automatic BPM/phase detection on import, plus Tap and Edit (Advanced mode). All performance actions use the grid.
@@ -110,6 +111,7 @@ No client secret is stored. OAuth uses Authorization Code + PKCE in the browser.
 | Live recording | Implemented; needs a visible foreground take check | MediaRecorder starts with `audio/mp4` on the iPhone and reports recording state. In the automated preview session the suspended AudioContext produced no chunks, so a foreground take must be checked; WAV export is the verified fallback. |
 | Offline WAV export | Verified | Real OfflineAudioContext bounce on iPhone WebKit: 19.2 s stereo WAV (3,686,444 bytes) in roughly 1–2 s; exported through the UI to Sessions with Download. |
 | Sessions + Offline Library | Verified | Saved/reloaded session state; imported a WAV, split it into four stems, stored the source in IndexedDB, and reloaded it from the Offline Library in 308 ms. |
+| Multi-song projects + scene chains | Automated on demo references; real-file switching needs a manual check | Project songs & scenes UI plus Project MIDI actions are covered by Node tests and Chromium E2E: scene capture/launch, two-song switching, `.prs.json` v3 round-trip with `stemCache` hints and reload persistence. Switching songs whose audio is in the Offline Library or on the local server is not E2E-tested, and no physical LX25+ was available. |
 | Instant DSP stem split | Working, heuristic | Verified end-to-end on an imported WAV (48 kHz, 19.2 s). Center/band/transient heuristics are not AI; expect bleed. |
 | Neural Demucs server (htdemucs) | Implemented, requires your PC | Needs Python + PyTorch CUDA + Demucs + FFmpeg on the PC. Not executed on your PCs here. |
 | Spotify PKCE browse/control | Implemented, requires your Client ID | UI, redirect URI, empty-ID validation and error handling verified. Real login, library browsing and playback need your Spotify app/Premium and were not signed in during automated testing. |
@@ -161,7 +163,7 @@ server/main.py             optional FastAPI + Demucs server
 server/README.md           local server setup, API and troubleshooting
 docs/MIDI_GUIDE.md         LX25+ mapping, profiles, Learn, panic and desktop routing
 docs/HARDWARE_COMPATIBILITY.md  target-PC, audio-stack and controller compatibility report
-docs/RELEASE_NOTES.md      v2.0.0 changes, downloads, verification and limits
+docs/RELEASE_NOTES.md      v2.3.0 and earlier changes, verification and limits
 docs/RESEARCH.md             technical research, sources and trade-offs
 docs/PROJECT_STATUS.md       verified progress, known issues, unfinished checks, code map
 docs/TESTING.md              browser tests, manual iPhone checklist and server checks

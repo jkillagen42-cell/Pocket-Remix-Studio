@@ -1,3 +1,23 @@
+# Pocket Remix Studio v2.3.0 — Release Notes
+
+This release adds multi-song live projects with ordered per-song scene chains, switchable from the Sessions UI and from new MIDI mappings, while keeping the portable `.prs.json` format and stem-cache references.
+
+## What’s new
+
+- **Multi-song project** in **Sessions → Project songs & scenes**: rename the project, **Add Current Song** (stores the loaded track’s reference, stem-cache hints, mixer, FX, quantize, loop, cues, pad banks, active bank/target and scene chain), **Load** or remove songs, and step **Prev/Next** song. Up to 32 songs per project; switching songs re-applies the saved state and reloads the demo, Offline Library or local-server audio only when the loaded track differs. The live project auto-saves to `localStorage` (`prs_project_v1`) and restores on reload.
+- **Scene chains per song**: **Capture Scene** stores the current mixer/FX, quantize, loop, cues and pad banks plus active bank/target as a named scene; launch, reorder (↑/↓) and delete scenes from the list. Each song holds up to 32 scenes. Launching a scene applies that snapshot to the loaded song without changing the beat grid.
+- **MIDI mappings**: the mapping editor gains a **Project** action group — `project.nextSong` / `project.prevSong`, `project.song:0`–`7`, `scene.next` / `scene.prev` and `scene.launch:0`–`7`. Existing default mappings are unchanged; map them to pads, footswitch or transport buttons. Pad LEDs light a mapped song/scene while it is active, and all song/scene switches re-arm relative encoders/soft takeover through the existing external-state reset. They travel in profiles, **Export MIDI Config** and project files.
+- **Portable `.prs.json` v3**: exports the live multi-song project plus scene chains in `project`, while keeping the v2 top-level `track`/`grid`/`mix`/`quantize`/`loop`/`cues`/`pads`/`activeBank`/`activeTarget` fields for compatibility. Track references keep `stemCache` hints (`offlineId`, `serverPath`, `hash`) alongside the top-level fields. v2 single-song files still import as a one-song project. Audio is still not embedded; other songs wait for their track and can be loaded from Project songs & scenes.
+
+## Scope and limits
+
+- Switching to a non-demo song requires its audio on the current device (Offline Library entry, or the configured local server and Demucs health). If it is missing, switching reports the error and asks you to re-import the file; the project’s saved mix is not lost. Loading a matching Offline Library entry by hash/name updates the song’s reference to the found local ID while keeping other stem-cache hints.
+- Scene launches are immediate snapshots (not quantized to the next beat), and scenes do not embed audio.
+- No physical Nektar Impact LX25+ was available: the new Project actions were verified through Node tests and Chromium E2E using simulated/virtual controls and DOM checks, not hardware buttons or LEDs.
+- All v2.2.0/v2.1.0/v2.0.0 limits remain (MIDI LED/clock conventions unverified on hardware, desktop binaries unsigned and not run on the target PCs, Demucs/Spotify not hands-on verified).
+
+---
+
 # Pocket Remix Studio v2.2.0 — Release Notes
 
 This release adds MIDI Out feedback and LED control plus optional MIDI clock/transport sync for external gear, with panic-safe output cleanup and a testable simulated output path.

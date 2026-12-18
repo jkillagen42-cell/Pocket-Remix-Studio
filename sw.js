@@ -1,5 +1,5 @@
 /* Pocket Remix Studio service worker: app-shell cache for offline use. */
-const CACHE = 'pocket-remix-v5';
+const CACHE = 'pocket-remix-v6';
 const APP_SHELL = [
   './',
   './index.html',

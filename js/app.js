@@ -40,7 +40,8 @@ const LS = {
   splitMode: 'prs_split_mode_v1',
   padConfigs: 'prs_pad_configs_v1',
   fxPresets: 'prs_fx_presets_v1',
-  sessions: 'prs_sessions_v1'
+  sessions: 'prs_sessions_v1',
+  project: 'prs_project_v1'
 };
 const BANKS = ['loops', 'live', 'cues', 'samples'];
 const BANK_TITLES = { loops: 'Loops', live: 'Live FX', cues: 'Hot Cues', samples: 'Samples' };
@@ -65,6 +66,8 @@ let historyGesture = { key: '', time: 0 };
 let desktopLogLines = [];
 let desktopInfo = null;
 let pendingProject = null;
+let liveProject = null;
+let projectSongBusy = false;
 let desktopListenersBound = false;
 let desktopStatus = null;
 let savedFxPresets = [];
@@ -2535,39 +2538,709 @@ async function applySessionState(session) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Portable project files (.prs.json)                                  */
+/* Multi-song projects + scene chains                                  */
 /* ------------------------------------------------------------------ */
-function buildProjectFile() {
-  const tr = state.currentTrack;
-  const loop = engine.initialized && engine.loaded ? engine.getLoop() : null;
+const MAX_PROJECT_SONGS = 32;
+const MAX_PROJECT_SCENES = 32;
+
+function normalizeProjectTrackRef(input) {
+  const raw = input && typeof input === 'object' ? input : {};
+  const cache = raw.stemCache && typeof raw.stemCache === 'object' ? raw.stemCache : {};
+  const text = (v, max = 300) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : '');
+  const originRaw = text(raw.origin, 12);
+  const origin = ['demo', 'offline', 'file', 'server'].includes(originRaw) ? originRaw : 'offline';
+  const offlineId = text(raw.offlineId ?? cache.offlineId, 200) || null;
+  const serverPath = text(raw.serverPath ?? cache.serverPath, 400) || null;
+  const hash = text(raw.hash ?? cache.hash, 160) || null;
+  const size = Number(raw.size);
   return {
-    format: 'prs-project',
-    version: 2,
-    app: 'Pocket Remix Studio',
-    exportedAt: new Date().toISOString(),
-    notes: 'Audio is not embedded. Track references are used when the audio is available on this device.',
-    track: tr ? {
-      name: tr.name || 'Untitled', origin: tr.origin || 'offline', sourceType: tr.sourceType || 'instant',
-      offlineId: tr.offlineId || null, serverPath: tr.serverPath || null,
-      hash: tr.hash || null, mime: tr.mime || '', size: tr.size || 0
-    } : null,
-    grid: {
-      bpm: engine.initialized ? engine.bpm : state.bpm,
-      beatOffset: engine.initialized ? engine.beatOffset : state.beatOffset
+    name: text(raw.name, 120) || 'Untitled',
+    origin,
+    sourceType: text(raw.sourceType, 20) || (origin === 'demo' ? 'demo' : 'instant'),
+    offlineId,
+    serverPath,
+    hash,
+    mime: text(raw.mime, 100),
+    size: Number.isFinite(size) && size > 0 ? Math.round(size) : 0,
+    stemCache: { offlineId, serverPath, hash }
+  };
+}
+
+function currentProjectTrackRef() {
+  const tr = state.currentTrack;
+  if (!tr) return null;
+  return normalizeProjectTrackRef({
+    name: tr.name, origin: tr.origin, sourceType: tr.sourceType,
+    offlineId: tr.offlineId || (tr.origin === 'offline' || tr.origin === 'file' ? tr.id : null) || null,
+    serverPath: tr.serverPath || null, hash: tr.hash || null,
+    mime: tr.mime || '', size: tr.size || 0
+  });
+}
+
+function trackRefsMatch(a, b) {
+  if (!a || !b) return false;
+  if (a.origin === 'demo' || b.origin === 'demo') return a.origin === 'demo' && b.origin === 'demo';
+  if (a.offlineId && b.offlineId) return a.offlineId === b.offlineId;
+  if (a.hash && b.hash) return a.hash === b.hash;
+  if (a.serverPath && b.serverPath) return a.serverPath === b.serverPath;
+  if (a.offlineId || b.offlineId || a.hash || b.hash || a.serverPath || b.serverPath) return false;
+  return a.origin === b.origin && String(a.name || '').toLowerCase() === String(b.name || '').toLowerCase();
+}
+
+function songTrackMatchesCurrent(song) {
+  return trackRefsMatch(song?.track, currentProjectTrackRef());
+}
+
+/** Keep a song's stem-cache hints while taking concrete IDs from the loaded track. */
+function mergeProjectTrackRef(base, current) {
+  const b = normalizeProjectTrackRef(base);
+  const c = normalizeProjectTrackRef(current);
+  return normalizeProjectTrackRef({
+    ...b,
+    ...c,
+    name: c.name || b.name,
+    origin: c.origin || b.origin,
+    sourceType: c.sourceType || b.sourceType,
+    offlineId: c.offlineId || b.offlineId || null,
+    serverPath: c.serverPath || b.serverPath || null,
+    hash: c.hash || b.hash || null,
+    mime: c.mime || b.mime,
+    size: c.size || b.size
+  });
+}
+
+function normalizeProjectMix(raw) {
+  const def = defaultMixSnapshot();
+  const mix = raw && typeof raw === 'object' ? raw : {};
+  const num = (v, fallback) => {
+    if (v === null || v === undefined || v === '') return fallback;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fallback;
+  };
+  const stems = {};
+  for (const key of STEM_KEYS) {
+    const st = mix.stems?.[key] && typeof mix.stems[key] === 'object' ? mix.stems[key] : {};
+    stems[key] = {
+      fader: clamp(num(st.fader, def.stems[key].fader), 0, 1),
+      muted: Boolean(st.muted),
+      solo: Boolean(st.solo)
+    };
+  }
+  const eq = mix.eq && typeof mix.eq === 'object' ? mix.eq : {};
+  return {
+    stems,
+    masterVolume: clamp(num(mix.masterVolume, def.masterVolume), 0, 1),
+    eq: {
+      low: clamp(num(eq.low, 0), -12, 12),
+      mid: clamp(num(eq.mid, 0), -12, 12),
+      high: clamp(num(eq.high, 0), -12, 12)
     },
+    racks: normalizeRacks(mix.racks),
+    tempoPercent: clamp(num(mix.tempoPercent, 100), 75, 125),
+    pitchSemitones: clamp(num(mix.pitchSemitones, 0), -12, 12)
+  };
+}
+
+function normalizeProjectGrid(raw) {
+  const grid = raw && typeof raw === 'object' ? raw : {};
+  const bpm = Number(grid.bpm);
+  const offset = Number(grid.beatOffset);
+  return {
+    bpm: clamp(Number.isFinite(bpm) && bpm > 0 ? bpm : 100, 40, 240),
+    beatOffset: Number.isFinite(offset) ? offset : 0
+  };
+}
+
+function normalizeProjectLoop(loop) {
+  if (!loop || typeof loop !== 'object') return null;
+  const start = Number(loop.start);
+  const end = Number(loop.end);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  if (start < 0 || end <= start + 0.05) return null;
+  return { start, end };
+}
+
+function normalizeProjectCues(cues) {
+  return Array(8).fill(null).map((_, i) => {
+    const v = cues?.[i];
+    return Number.isFinite(v) && v >= 0 ? v : null;
+  });
+}
+
+function normalizeProjectQuantize(value, fallback = 1) {
+  const q = Number(value);
+  return Number.isFinite(q) ? clamp(q, 0, 8) : fallback;
+}
+
+function normalizeProjectScene(input, index = 0) {
+  const raw = input && typeof input === 'object' ? input : {};
+  return {
+    id: typeof raw.id === 'string' && raw.id ? raw.id.slice(0, 80) : uid('scene'),
+    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 60) : `Scene ${index + 1}`,
+    createdAt: Number.isFinite(Number(raw.createdAt)) ? Number(raw.createdAt) : Date.now(),
+    mix: normalizeProjectMix(raw.mix),
+    quantize: normalizeProjectQuantize(raw.quantize, 1),
+    loop: normalizeProjectLoop(raw.loop),
+    cues: normalizeProjectCues(raw.cues),
+    pads: normalizePadConfigsForState(raw.pads),
+    activeBank: BANKS.includes(raw.activeBank) ? raw.activeBank : 'loops',
+    activeTarget: TARGETS.includes(raw.activeTarget) ? raw.activeTarget : 'mix'
+  };
+}
+
+function normalizeProjectSong(input, index = 0) {
+  const raw = input && typeof input === 'object' ? input : {};
+  const track = normalizeProjectTrackRef(raw.track);
+  const scenes = Array.isArray(raw.scenes)
+    ? raw.scenes.slice(0, MAX_PROJECT_SCENES).map((scene, i) => normalizeProjectScene(scene, i))
+    : [];
+  const sceneRaw = raw.activeScene === null || raw.activeScene === undefined || raw.activeScene === '' ? NaN : Number(raw.activeScene);
+  let activeScene = Number.isInteger(sceneRaw) ? sceneRaw : -1;
+  if (!scenes.length || activeScene < 0 || activeScene >= scenes.length) activeScene = -1;
+  return {
+    id: typeof raw.id === 'string' && raw.id ? raw.id.slice(0, 80) : uid('song'),
+    name: typeof raw.name === 'string' && raw.name.trim()
+      ? raw.name.trim().slice(0, 60)
+      : (track.name || `Song ${index + 1}`).slice(0, 60),
+    createdAt: Number.isFinite(Number(raw.createdAt)) ? Number(raw.createdAt) : Date.now(),
+    track,
+    grid: normalizeProjectGrid(raw.grid),
+    mix: normalizeProjectMix(raw.mix),
+    quantize: normalizeProjectQuantize(raw.quantize, 1),
+    loop: normalizeProjectLoop(raw.loop),
+    cues: normalizeProjectCues(raw.cues),
+    pads: normalizePadConfigsForState(raw.pads),
+    activeBank: BANKS.includes(raw.activeBank) ? raw.activeBank : 'loops',
+    activeTarget: TARGETS.includes(raw.activeTarget) ? raw.activeTarget : 'mix',
+    scenes,
+    activeScene
+  };
+}
+
+function normalizeLiveProject(input) {
+  const raw = input && typeof input === 'object' ? input : {};
+  const songs = [];
+  const seen = new Set();
+  if (Array.isArray(raw.songs)) {
+    for (const entry of raw.songs) {
+      if (songs.length >= MAX_PROJECT_SONGS) break;
+      if (!entry || typeof entry !== 'object' || !entry.track || typeof entry.track !== 'object') continue;
+      const song = normalizeProjectSong(entry, songs.length);
+      if (seen.has(song.id)) song.id = uid('song');
+      seen.add(song.id);
+      songs.push(song);
+    }
+  }
+  let activeSongId = typeof raw.activeSongId === 'string' ? raw.activeSongId : '';
+  if (!songs.some((s) => s.id === activeSongId)) activeSongId = songs[0]?.id || '';
+  return {
+    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 60) : 'Untitled Project',
+    activeSongId,
+    songs
+  };
+}
+
+function createEmptyProject(name = 'Untitled Project') {
+  return { name: String(name || 'Untitled Project').trim().slice(0, 60) || 'Untitled Project', activeSongId: '', songs: [] };
+}
+
+function loadLiveProject() {
+  try {
+    const raw = localStorage.getItem(LS.project);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    return normalizeLiveProject(parsed);
+  } catch (_) { return null; }
+}
+
+function persistLiveProject() {
+  try {
+    if (!liveProject) localStorage.removeItem(LS.project);
+    else localStorage.setItem(LS.project, JSON.stringify(liveProject));
+    return true;
+  } catch (_) {
+    toast('Browser storage is full; could not save the live project.', 'error', 4200);
+    return false;
+  }
+}
+
+function activeProjectSong() {
+  if (!liveProject || !liveProject.songs.length) return null;
+  return liveProject.songs.find((s) => s.id === liveProject.activeSongId) || liveProject.songs[0];
+}
+
+function currentSongSnapshot(base = null) {
+  const current = currentProjectTrackRef();
+  if (!current) return null;
+  const loop = engine.initialized && engine.loaded ? engine.getLoop() : null;
+  const b = base && typeof base === 'object' ? base : {};
+  const track = b.track && trackRefsMatch(b.track, current)
+    ? mergeProjectTrackRef(b.track, current)
+    : current;
+  return {
+    id: b.id || uid('song'),
+    name: b.name || track.name || 'Untitled Song',
+    createdAt: b.createdAt || Date.now(),
+    track,
+    grid: engine.initialized
+      ? { bpm: engine.bpm, beatOffset: engine.beatOffset }
+      : { bpm: state.bpm, beatOffset: state.beatOffset },
     mix: mixerSnapshot(),
     quantize: state.quantize,
     loop: loop ? { start: loop.start, end: loop.end } : null,
-    cues: state.cues.map((c) => (Number.isFinite(c) ? c : null)),
+    cues: state.cues.map((c) => (Number.isFinite(c) && c >= 0 ? c : null)),
     pads: deepClone(state.padConfigs),
     activeBank: state.activeBank,
     activeTarget: state.activeTarget,
+    scenes: Array.isArray(b.scenes) ? deepClone(b.scenes) : [],
+    activeScene: Number.isInteger(b.activeScene) ? b.activeScene : -1
+  };
+}
+
+function captureCurrentProjectSong({ persist = true, render = true, create = true } = {}) {
+  if (!engine.loaded || !state.currentTrack) return null;
+  const ref = currentProjectTrackRef();
+  if (!ref) return null;
+  if (!liveProject) {
+    liveProject = createEmptyProject(state.currentTrack.name ? `${state.currentTrack.name} project` : 'Untitled Project');
+  }
+  let index = liveProject.songs.findIndex((s) => s.id === liveProject.activeSongId && trackRefsMatch(s.track, ref));
+  if (index < 0) index = liveProject.songs.findIndex((s) => trackRefsMatch(s.track, ref));
+  let song;
+  if (index >= 0) {
+    song = normalizeProjectSong(currentSongSnapshot(liveProject.songs[index]), index);
+    liveProject.songs[index] = song;
+  } else if (create) {
+    if (liveProject.songs.length >= MAX_PROJECT_SONGS) {
+      const drop = liveProject.songs.findIndex((s) => s.id !== liveProject.activeSongId);
+      if (drop >= 0) liveProject.songs.splice(drop, 1);
+    }
+    song = normalizeProjectSong(currentSongSnapshot(), liveProject.songs.length);
+    liveProject.songs.push(song);
+  } else {
+    return null;
+  }
+  liveProject.activeSongId = song.id;
+  if (persist) persistLiveProject();
+  if (render) renderProjectUI();
+  return song;
+}
+
+function addProjectSongFromCurrent() {
+  if (!engine.loaded || !state.currentTrack) { toast('Load a track first.', 'error'); return; }
+  if (projectSongBusy) return;
+  if (!liveProject) liveProject = createEmptyProject();
+  const existed = liveProject.songs.some((s) => trackRefsMatch(s.track, currentProjectTrackRef()));
+  const song = captureCurrentProjectSong({ persist: false, render: false, create: true });
+  if (!song) { toast('Could not add the current song to the project.', 'error'); return; }
+  persistLiveProject();
+  renderProjectUI();
+  toast(existed ? `Updated “${song.name}” in the project` : `Added “${song.name}” to the project`, 'ok', 2800);
+}
+
+function removeProjectSong(songId) {
+  if (!liveProject || projectSongBusy) return;
+  const index = liveProject.songs.findIndex((s) => s.id === songId);
+  if (index < 0) return;
+  const song = liveProject.songs[index];
+  if (!window.confirm(`Remove “${song.name}” from the project? Its audio stays in the library.`)) return;
+  liveProject.songs.splice(index, 1);
+  if (liveProject.activeSongId === songId) {
+    const next = liveProject.songs[Math.min(index, liveProject.songs.length - 1)];
+    liveProject.activeSongId = next?.id || '';
+  }
+  persistLiveProject();
+  renderProjectUI();
+  toast(`Removed “${song.name}” from the project`);
+}
+
+function renameLiveProject(nameInput) {
+  if (projectSongBusy) return;
+  const name = String(nameInput || '').trim().slice(0, 60);
+  if (!name) { toast('Enter a project name.', 'error'); return; }
+  if (!liveProject) liveProject = createEmptyProject(name);
+  liveProject.name = name;
+  persistLiveProject();
+  renderProjectUI();
+  toast(`Project renamed to “${name}”`, 'ok', 2400);
+}
+
+async function loadTrackForProjectSong(song) {
+  const tr = song.track;
+  if (!tr || tr.origin === 'demo') { await loadDemoTrack(); return; }
+  if (tr.origin === 'offline' || tr.origin === 'file') {
+    const meta = loadLibraryMeta();
+    let found = null;
+    if (tr.offlineId) found = meta.find((m) => m.id === tr.offlineId) || null;
+    if (!found && tr.hash) found = meta.find((m) => m.hash && m.hash === tr.hash) || null;
+    if (!found && tr.name) {
+      const lower = String(tr.name).toLowerCase();
+      found = meta.find((m) => String(m.name || '').toLowerCase() === lower) || null;
+    }
+    const id = found?.id || tr.offlineId;
+    if (!id) throw new Error('This song is not in the Offline Library on this device. Re-import its audio file.');
+    const blob = await getOfflineTrackBlob(id);
+    if (!blob) throw new Error('The offline audio for this song is missing. Re-import its audio file.');
+    await loadTrackFromBlob(blob, tr.name || found?.name || 'Project song', {
+      origin: 'offline', offlineId: id, hash: tr.hash || found?.hash || null,
+      serverPath: tr.serverPath || null, sourceTypePreferred: tr.sourceType || null
+    });
+    return;
+  }
+  if (tr.origin === 'server') {
+    if (!state.serverUrl) throw new Error('Set the local server URL to load this server song.');
+    if (!state.serverOk) await testServer(true);
+    if (!state.serverOk) throw new Error('The local server is offline. Connect it and try again.');
+    let serverPath = tr.serverPath;
+    if (!serverPath) {
+      if (!state.serverLibrary.length) await loadServerLibrary();
+      const lower = String(tr.name || '').toLowerCase();
+      const match = state.serverLibrary.find((m) => (tr.hash && m.hash && m.hash === tr.hash) ||
+        (lower && String(m.name || '').toLowerCase() === lower));
+      serverPath = match?.path || '';
+    }
+    if (!serverPath) throw new Error('This server song has no library path on the local server.');
+    const blob = await fetchLibraryTrackBlob(state.serverUrl, serverPath);
+    await loadTrackFromBlob(blob, tr.name || 'Server song', {
+      origin: 'server', serverPath, hash: tr.hash || null, sourceTypePreferred: tr.sourceType || null
+    });
+    return;
+  }
+  throw new Error('This song reference cannot be loaded on this device.');
+}
+
+async function loadProjectSong(songId) {
+  if (!liveProject) return false;
+  const song = liveProject.songs.find((s) => s.id === songId);
+  if (!song) return false;
+  if (projectSongBusy) return false;
+  if (state.recording) { toast('Stop recording before switching songs.', 'error'); return false; }
+  if (!engine.initialized) { toast('Tap Launch Studio first to switch project songs.', '', 3000); return false; }
+  projectSongBusy = true;
+  renderProjectUI();
+  try {
+    const previous = activeProjectSong();
+    if (previous && previous.id !== song.id && engine.loaded && state.currentTrack && songTrackMatchesCurrent(previous)) {
+      captureCurrentProjectSong({ persist: false, render: false });
+    }
+    const needsTrack = !songTrackMatchesCurrent(song);
+    if (needsTrack) {
+      await loadTrackForProjectSong(song);
+      const loadedRef = engine.loaded ? currentProjectTrackRef() : null;
+      if (loadedRef) {
+        song.track = mergeProjectTrackRef(song.track, loadedRef);
+        const idx = liveProject.songs.findIndex((s) => s.id === song.id);
+        if (idx >= 0) liveProject.songs[idx] = normalizeProjectSong(song, idx);
+      }
+    }
+    liveProject.activeSongId = song.id;
+    const active = liveProject.songs.find((s) => s.id === song.id) || song;
+    await applyProjectMixToCurrentTrack(active);
+    persistLiveProject();
+    renderProjectUI();
+    toast(`Loaded project song “${active.name}”`, 'ok', 2800);
+    return true;
+  } catch (err) {
+    toast(`Could not load “${song.name}”: ${err.message || err}`, 'error', 5200);
+    return false;
+  } finally {
+    projectSongBusy = false;
+    renderProjectUI();
+  }
+}
+
+async function switchProjectSongByOffset(delta) {
+  if (!liveProject || liveProject.songs.length < 2) {
+    toast('Add another song to the project first.', '', 2600);
+    return false;
+  }
+  if (projectSongBusy) return false;
+  const count = liveProject.songs.length;
+  const current = liveProject.songs.findIndex((s) => s.id === liveProject.activeSongId);
+  const base = current >= 0 ? current : (delta > 0 ? -1 : 0);
+  const step = delta >= 0 ? 1 : -1;
+  const next = ((base + step) % count + count) % count;
+  return loadProjectSong(liveProject.songs[next].id);
+}
+
+async function selectProjectSongByIndex(index) {
+  if (!liveProject || projectSongBusy) return false;
+  const i = Number(index);
+  if (!Number.isInteger(i) || i < 0 || i >= liveProject.songs.length) return false;
+  return loadProjectSong(liveProject.songs[i].id);
+}
+
+function currentSceneSnapshot(nameInput, index) {
+  const loop = engine.initialized && engine.loaded ? engine.getLoop() : null;
+  return normalizeProjectScene({
+    id: uid('scene'),
+    name: typeof nameInput === 'string' && nameInput.trim() ? nameInput.trim().slice(0, 60) : `Scene ${index + 1}`,
+    createdAt: Date.now(),
+    mix: mixerSnapshot(),
+    quantize: state.quantize,
+    loop: loop ? { start: loop.start, end: loop.end } : null,
+    cues: state.cues.map((c) => (Number.isFinite(c) && c >= 0 ? c : null)),
+    pads: state.padConfigs,
+    activeBank: state.activeBank,
+    activeTarget: state.activeTarget
+  }, index);
+}
+
+async function captureProjectScene(nameInput) {
+  if (!engine.loaded || !state.currentTrack) { toast('Load a track first.', 'error'); return null; }
+  if (projectSongBusy) return null;
+  if (!liveProject) liveProject = createEmptyProject();
+  let song = activeProjectSong();
+  if (!song || !songTrackMatchesCurrent(song)) {
+    song = captureCurrentProjectSong({ persist: false, render: false });
+    if (!song) { toast('Could not add this song to the project.', 'error'); return null; }
+  } else {
+    const updated = captureCurrentProjectSong({ persist: false, render: false });
+    if (updated) song = updated;
+  }
+  if (song.scenes.length >= MAX_PROJECT_SCENES) {
+    toast(`This song already has ${MAX_PROJECT_SCENES} scenes. Delete one before capturing another.`, '', 3800);
+    renderProjectUI();
+    return null;
+  }
+  let name = typeof nameInput === 'string' ? nameInput.trim() : '';
+  if (!name) {
+    const proposed = window.prompt('Name this scene:', `Scene ${song.scenes.length + 1}`);
+    if (proposed === null) { renderProjectUI(); return null; }
+    name = proposed.trim();
+  }
+  if (!name) { toast('Enter a scene name.', 'error'); renderProjectUI(); return null; }
+  const scene = currentSceneSnapshot(name.slice(0, 60), song.scenes.length);
+  song.scenes.push(scene);
+  song.activeScene = song.scenes.length - 1;
+  persistLiveProject();
+  renderProjectUI();
+  toast(`Scene “${scene.name}” captured`, 'ok', 2600);
+  return scene;
+}
+
+async function launchProjectScene(index) {
+  if (projectSongBusy) return false;
+  const song = activeProjectSong();
+  if (!song) { toast('No song selected in the project.', '', 2600); return false; }
+  const i = Number(index);
+  if (!Number.isInteger(i) || i < 0 || i >= song.scenes.length) return false;
+  if (!engine.initialized || !engine.loaded) { toast('Tap Launch Studio and load a track first.', 'error', 3400); return false; }
+  if (state.recording) { toast('Stop recording before launching scenes.', 'error'); return false; }
+  if (!songTrackMatchesCurrent(song)) {
+    toast(`Load song “${song.name}” before launching its scenes.`, '', 3200);
+    return false;
+  }
+  projectSongBusy = true;
+  renderProjectUI();
+  try {
+    const scene = song.scenes[i];
+    liveProject.activeSongId = song.id;
+    await applyProjectMixToCurrentTrack({
+      ...scene,
+      grid: { bpm: engine.bpm, beatOffset: engine.beatOffset }
+    });
+    song.activeScene = i;
+    persistLiveProject();
+    renderProjectUI();
+    toast(`Launched scene “${scene.name}”`, 'ok', 2600);
+    return true;
+  } catch (err) {
+    toast(`Could not launch scene “${song.scenes[i]?.name || i + 1}”: ${err.message || err}`, 'error', 5000);
+    return false;
+  } finally {
+    projectSongBusy = false;
+    renderProjectUI();
+  }
+}
+
+async function launchSceneByOffset(delta) {
+  const song = activeProjectSong();
+  if (!song) { toast('No song selected in the project.', '', 2600); return false; }
+  if (!song.scenes.length) { toast(`“${song.name}” has no scenes yet. Capture one first.`, '', 3200); return false; }
+  if (!songTrackMatchesCurrent(song)) {
+    toast(`Load song “${song.name}” before launching its scenes.`, '', 3200);
+    return false;
+  }
+  const count = song.scenes.length;
+  const hasActive = Number.isInteger(song.activeScene) && song.activeScene >= 0 && song.activeScene < count;
+  let next;
+  if (delta >= 0) next = hasActive ? (song.activeScene + 1) % count : 0;
+  else next = hasActive ? (song.activeScene - 1 + count) % count : count - 1;
+  return launchProjectScene(next);
+}
+
+function deleteProjectScene(index) {
+  const song = activeProjectSong();
+  if (!song || projectSongBusy) return;
+  const i = Number(index);
+  if (!Number.isInteger(i) || i < 0 || i >= song.scenes.length) return;
+  const scene = song.scenes[i];
+  if (!window.confirm(`Delete scene “${scene.name}”?`)) return;
+  song.scenes.splice(i, 1);
+  if (!song.scenes.length) song.activeScene = -1;
+  else if (song.activeScene === i) song.activeScene = -1;
+  else if (song.activeScene > i) song.activeScene -= 1;
+  persistLiveProject();
+  renderProjectUI();
+  toast('Scene deleted');
+}
+
+function moveProjectScene(index, delta) {
+  const song = activeProjectSong();
+  if (!song || projectSongBusy) return;
+  const i = Number(index);
+  const j = i + Number(delta);
+  if (!Number.isInteger(i) || !Number.isInteger(j) || i < 0 || j < 0 || i >= song.scenes.length || j >= song.scenes.length) return;
+  const [scene] = song.scenes.splice(i, 1);
+  song.scenes.splice(j, 0, scene);
+  if (song.activeScene === i) song.activeScene = j;
+  else if (i < song.activeScene && j >= song.activeScene) song.activeScene -= 1;
+  else if (i > song.activeScene && j <= song.activeScene) song.activeScene += 1;
+  persistLiveProject();
+  renderProjectUI();
+}
+
+function renderProjectUI() {
+  if (!dom.projectSongList && !dom.projectSceneList) return;
+  const project = liveProject;
+  const songs = project?.songs || [];
+  const active = activeProjectSong();
+  const activeId = project?.activeSongId || '';
+  if (dom.projectSongPill) {
+    dom.projectSongPill.textContent = project && songs.length
+      ? `${songs.length} song${songs.length === 1 ? '' : 's'}${active ? ` · ${active.name}` : ''}`
+      : project ? '0 songs' : 'No project';
+    dom.projectSongPill.className = `status-pill${active ? ' on' : ''}`;
+  }
+  if (dom.projectNameInput && document.activeElement !== dom.projectNameInput) {
+    dom.projectNameInput.value = project?.name || '';
+  }
+  if (dom.btnProjectSongAdd) dom.btnProjectSongAdd.disabled = projectSongBusy || !engine.loaded || !state.currentTrack;
+  if (dom.btnProjectSongPrev) dom.btnProjectSongPrev.disabled = projectSongBusy || songs.length < 2;
+  if (dom.btnProjectSongNext) dom.btnProjectSongNext.disabled = projectSongBusy || songs.length < 2;
+  if (dom.projectSongList) {
+    dom.projectSongList.innerHTML = '';
+    if (!songs.length) {
+      const p = document.createElement('p'); p.className = 'empty-note';
+      p.textContent = 'No songs in this project yet. Load a track and tap Add Current Song.';
+      dom.projectSongList.appendChild(p);
+    } else {
+      for (let i = 0; i < songs.length; i++) {
+        const song = songs[i];
+        const isActive = song.id === activeId;
+        const row = document.createElement('div');
+        row.className = `list-item project-song-item${isActive ? ' active' : ''}`;
+        const art = document.createElement('div'); art.className = 'list-art project-art'; art.textContent = `S${i + 1}`;
+        const main = document.createElement('div'); main.className = 'list-main';
+        const strong = document.createElement('strong'); strong.textContent = song.name;
+        const meta = document.createElement('span');
+        const origin = song.track.origin === 'demo' ? 'Demo' : song.track.origin === 'server' ? 'Local server' : 'Offline Library';
+        meta.textContent = [origin, `${song.scenes.length} scene${song.scenes.length === 1 ? '' : 's'}`, `${formatBpm(song.grid.bpm)} BPM`].join(' · ');
+        main.appendChild(strong); main.appendChild(meta);
+        const actions = document.createElement('div'); actions.className = 'list-actions';
+        const load = document.createElement('button'); load.type = 'button'; load.className = 'mini-btn';
+        load.textContent = isActive ? 'Reload' : 'Load'; load.dataset.songLoad = song.id; load.disabled = projectSongBusy;
+        const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'mini-btn ghost';
+        remove.textContent = 'Remove'; remove.dataset.songRemove = song.id; remove.disabled = projectSongBusy;
+        actions.appendChild(load); actions.appendChild(remove);
+        row.appendChild(art); row.appendChild(main); row.appendChild(actions);
+        dom.projectSongList.appendChild(row);
+      }
+    }
+  }
+  if (dom.projectSceneSongName) dom.projectSceneSongName.textContent = active ? active.name : 'No song selected';
+  if (dom.btnSceneSave) dom.btnSceneSave.disabled = projectSongBusy || !engine.loaded || !state.currentTrack || !active;
+  if (dom.btnScenePrev) dom.btnScenePrev.disabled = projectSongBusy || !active || active.scenes.length < 2;
+  if (dom.btnSceneNext) dom.btnSceneNext.disabled = projectSongBusy || !active || active.scenes.length < 2;
+  if (dom.projectSceneList) {
+    dom.projectSceneList.innerHTML = '';
+    if (!active) {
+      const p = document.createElement('p'); p.className = 'empty-note';
+      p.textContent = 'Add or load a song in the project to see and capture its scene chain.';
+      dom.projectSceneList.appendChild(p);
+    } else if (!active.scenes.length) {
+      const p = document.createElement('p'); p.className = 'empty-note';
+      p.textContent = `“${active.name}” has no scenes yet. Capture a scene to store the current mix, FX, loop, cues and pad banks.`;
+      dom.projectSceneList.appendChild(p);
+    } else {
+      for (let i = 0; i < active.scenes.length; i++) {
+        const scene = active.scenes[i];
+        const isActive = i === active.activeScene;
+        const row = document.createElement('div');
+        row.className = `list-item project-scene-item${isActive ? ' active' : ''}`;
+        const art = document.createElement('div'); art.className = 'list-art project-art'; art.textContent = `C${i + 1}`;
+        const main = document.createElement('div'); main.className = 'list-main';
+        const strong = document.createElement('strong'); strong.textContent = scene.name;
+        const meta = document.createElement('span');
+        const cueCount = scene.cues.filter((c) => Number.isFinite(c)).length;
+        meta.textContent = [`Scene ${i + 1}`, scene.loop ? 'Loop saved' : 'No loop', `${cueCount} cue${cueCount === 1 ? '' : 's'}`, `${formatBpm(active.grid.bpm)} BPM`].join(' · ');
+        main.appendChild(strong); main.appendChild(meta);
+        const actions = document.createElement('div'); actions.className = 'list-actions';
+        const launch = document.createElement('button'); launch.type = 'button'; launch.className = 'mini-btn';
+        launch.textContent = isActive ? 'Relaunch' : 'Launch'; launch.dataset.sceneLaunch = String(i); launch.disabled = projectSongBusy;
+        const up = document.createElement('button'); up.type = 'button'; up.className = 'mini-btn ghost';
+        up.textContent = '↑'; up.dataset.sceneUp = String(i); up.title = 'Move scene earlier'; up.setAttribute('aria-label', `Move ${scene.name} earlier`);
+        up.disabled = projectSongBusy || i === 0;
+        const down = document.createElement('button'); down.type = 'button'; down.className = 'mini-btn ghost';
+        down.textContent = '↓'; down.dataset.sceneDown = String(i); down.title = 'Move scene later'; down.setAttribute('aria-label', `Move ${scene.name} later`);
+        down.disabled = projectSongBusy || i === active.scenes.length - 1;
+        const del = document.createElement('button'); del.type = 'button'; del.className = 'mini-btn ghost';
+        del.textContent = 'Delete'; del.dataset.sceneDelete = String(i); del.disabled = projectSongBusy;
+        actions.appendChild(launch); actions.appendChild(up); actions.appendChild(down); actions.appendChild(del);
+        row.appendChild(art); row.appendChild(main); row.appendChild(actions);
+        dom.projectSceneList.appendChild(row);
+      }
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Portable project files (.prs.json)                                  */
+/* ------------------------------------------------------------------ */
+function buildProjectFile() {
+  const loaded = Boolean(engine.loaded && state.currentTrack);
+  if (loaded) captureCurrentProjectSong({ persist: false, render: false });
+  const projectSnapshot = liveProject ? normalizeLiveProject(liveProject) : null;
+  const song = projectSnapshot
+    ? projectSnapshot.songs.find((s) => s.id === projectSnapshot.activeSongId) || null
+    : null;
+  const tr = loaded ? currentProjectTrackRef() : (song?.track || null);
+  const loop = loaded && engine.initialized ? engine.getLoop() : null;
+  const loopSnap = loaded ? (loop ? { start: loop.start, end: loop.end } : null) : (song?.loop || null);
+  const mix = loaded ? mixerSnapshot() : (song?.mix || defaultMixSnapshot());
+  const quantize = loaded ? state.quantize : (song ? song.quantize : state.quantize);
+  const cues = loaded
+    ? state.cues.map((c) => (Number.isFinite(c) ? c : null))
+    : (song ? deepClone(song.cues) : state.cues.map((c) => (Number.isFinite(c) ? c : null)));
+  return {
+    format: 'prs-project',
+    version: 3,
+    app: 'Pocket Remix Studio',
+    exportedAt: new Date().toISOString(),
+    notes: 'Audio is not embedded. Track references, stem-cache hints, per-song state and scene chains are used when the audio is available on this device.',
+    track: tr,
+    grid: loaded
+      ? {
+        bpm: engine.initialized ? engine.bpm : state.bpm,
+        beatOffset: engine.initialized ? engine.beatOffset : state.beatOffset
+      }
+      : (song?.grid || { bpm: state.bpm, beatOffset: state.beatOffset }),
+    mix,
+    quantize,
+    loop: loopSnap,
+    cues,
+    pads: loaded ? deepClone(state.padConfigs) : (song ? deepClone(song.pads) : deepClone(state.padConfigs)),
+    activeBank: loaded ? state.activeBank : (song?.activeBank || state.activeBank),
+    activeTarget: loaded ? state.activeTarget : (song?.activeTarget || state.activeTarget),
     mode: state.mode,
     prefs: {
       mode: state.mode, quantize: state.quantize, splitMode: state.splitMode, serverUrl: state.serverUrl
     },
     midi: midi ? midi.exportConfig() : null,
-    sessions: deepClone(sessions)
+    sessions: deepClone(sessions),
+    project: projectSnapshot && projectSnapshot.songs.length ? projectSnapshot : null
   };
 }
 
@@ -2696,6 +3369,14 @@ async function maybeApplyPendingProject() {
   pendingProject = null;
   try {
     await applyProjectMixToCurrentTrack(project);
+    if (liveProject) {
+      const active = activeProjectSong();
+      if (active && songTrackMatchesCurrent(active)) {
+        captureCurrentProjectSong({ persist: false, render: false });
+        persistLiveProject();
+      }
+      renderProjectUI();
+    }
     toast('Imported project settings applied to the loaded track.', 'ok', 3800);
     return true;
   } catch (err) {
@@ -2707,7 +3388,7 @@ async function maybeApplyPendingProject() {
 
 async function applyImportedProject(project) {
   if (!project || project.format !== 'prs-project') throw new Error('Not a Pocket Remix Studio project file.');
-  if (Number(project.version) > 2) throw new Error('This project was created by a newer app version.');
+  if (Number(project.version) > 3) throw new Error('This project was created by a newer app version.');
   if (project.midi && midi) {
     if (!midi.importConfig(project.midi)) throw new Error('The MIDI section of this project could not be imported.');
     renderMidiUI(midi.getSnapshot());
@@ -2720,24 +3401,82 @@ async function applyImportedProject(project) {
     persistSessions();
     renderSessionList();
   }
+
+  // v3 projects carry an ordered song list and per-song scene chains. Legacy v2
+  // files only have top-level single-song fields and import as a one-song project.
+  let importedLive = null;
+  const hasProjectSongs = Boolean(project.project && typeof project.project === 'object' &&
+    Array.isArray(project.project.songs) &&
+    project.project.songs.some((s) => s && typeof s === 'object' && s.track && typeof s.track === 'object'));
+  if (hasProjectSongs) {
+    importedLive = normalizeLiveProject(project.project);
+  } else if (project.track && typeof project.track === 'object') {
+    const legacySong = normalizeProjectSong({
+      id: uid('song'),
+      name: String(project.track.name || 'Song 1').slice(0, 60) || 'Song 1',
+      track: project.track,
+      grid: project.grid,
+      mix: project.mix,
+      quantize: project.quantize,
+      loop: project.loop,
+      cues: project.cues,
+      pads: project.pads,
+      activeBank: project.activeBank,
+      activeTarget: project.activeTarget,
+      scenes: [],
+      activeScene: -1
+    }, 0);
+    importedLive = normalizeLiveProject({
+      name: legacySong.name || 'Imported Project',
+      songs: [legacySong],
+      activeSongId: legacySong.id
+    });
+  }
+  if (importedLive && importedLive.songs.length) {
+    liveProject = importedLive;
+    persistLiveProject();
+  }
+  renderProjectUI();
+
+  // Apply the active song's fields through the existing single-track import flow.
+  const activeSong = importedLive ? activeProjectSong() : null;
+  const effectiveProject = activeSong ? {
+    ...project,
+    track: activeSong.track,
+    grid: activeSong.grid,
+    mix: activeSong.mix,
+    quantize: activeSong.quantize,
+    loop: activeSong.loop,
+    cues: activeSong.cues,
+    pads: activeSong.pads,
+    activeBank: activeSong.activeBank,
+    activeTarget: activeSong.activeTarget
+  } : project;
+
   if (!state.launched || !engine.initialized) {
-    pendingProject = project;
+    pendingProject = effectiveProject;
     toast('Project imported. Tap Launch Studio to apply it.', 'ok', 5200);
     return;
   }
-  const tr = project.track;
+  const tr = effectiveProject.track;
   if (!engine.loaded && tr?.origin === 'demo') {
     await loadDemoTrack();
   }
-  if (!engine.loaded || projectNeedsAnotherTrack(project)) {
-    pendingProject = project;
+  if (!engine.loaded || projectNeedsAnotherTrack(effectiveProject)) {
+    pendingProject = effectiveProject;
     const name = tr?.name || state.currentTrack?.name || 'the track';
     toast(tr?.origin === 'demo'
       ? 'Project imported. Load the demo track to apply its mix, cues and loop.'
       : `Project imported. Load “${name}” to apply its mix, cues and loop.`, 'ok', 5200);
     return;
   }
-  await applyProjectMixToCurrentTrack(project);
+  await applyProjectMixToCurrentTrack(effectiveProject);
+  if (importedLive) {
+    liveProject.activeSongId = activeSong?.id || liveProject.activeSongId;
+    captureCurrentProjectSong({ persist: false, render: false });
+    persistLiveProject();
+    renderProjectUI();
+  }
   toast('Project restored onto the loaded track. Audio is not embedded in .prs.json.', 'ok', 5000);
 }
 
@@ -3360,6 +4099,7 @@ function switchView(view) {
     if (state.serverOk) loadServerLibrary(); else renderServerLibrary([], '');
   } else if (view === 'sessions') {
     renderSessionList();
+    renderProjectUI();
     renderLatestTake();
   } else if (view === 'midi') {
     if (midi) renderMidiUI(midi.getSnapshot());
@@ -3900,6 +4640,14 @@ function getMidiActionActive(action) {
   if (action === 'transport.togglePlay') return Boolean(engine.playing);
   if (action === 'transport.toggleRecord') return Boolean(state.recording);
   if (action === 'transport.toggleLoop') return Boolean(engine.initialized && engine.loaded && engine.getLoop());
+  if (action.startsWith('scene.launch:')) {
+    const song = activeProjectSong();
+    return Boolean(song && song.activeScene === Number(action.split(':')[1]));
+  }
+  if (action.startsWith('project.song:')) {
+    const idx = Number(action.split(':')[1]);
+    return Boolean(liveProject && Number.isInteger(idx) && liveProject.songs[idx]?.id === liveProject.activeSongId);
+  }
   return false;
 }
 
@@ -4196,6 +4944,12 @@ async function dispatchMidiAction(action, value, payload) {
   }
   if (action === 'profile.next') { midi?.stepProfile(1); return; }
   if (action === 'profile.prev') { midi?.stepProfile(-1); return; }
+  if (action === 'project.nextSong') { await switchProjectSongByOffset(1); return; }
+  if (action === 'project.prevSong') { await switchProjectSongByOffset(-1); return; }
+  if (action.startsWith('project.song:')) { await selectProjectSongByIndex(Number(action.split(':')[1])); return; }
+  if (action === 'scene.next') { await launchSceneByOffset(1); return; }
+  if (action === 'scene.prev') { await launchSceneByOffset(-1); return; }
+  if (action.startsWith('scene.launch:')) { await launchProjectScene(Number(action.split(':')[1])); return; }
 }
 
 /* ------------------------------------------------------------------ */
@@ -5069,6 +5823,36 @@ function bindEvents() {
   dom.btnExport2.addEventListener('click', () => { exportWavFromUI(); });
   dom.btnSaveSession.addEventListener('click', () => { saveSession('').catch((err) => toast(err.message || 'Could not save session.', 'error', 5000)); });
 
+  // Multi-song projects + scene chains
+  if (dom.btnProjectNameSave) dom.btnProjectNameSave.addEventListener('click', () => { renameLiveProject(dom.projectNameInput?.value || ''); });
+  if (dom.projectNameInput) dom.projectNameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); dom.btnProjectNameSave?.click(); } });
+  if (dom.btnProjectSongAdd) dom.btnProjectSongAdd.addEventListener('click', addProjectSongFromCurrent);
+  if (dom.btnProjectSongPrev) dom.btnProjectSongPrev.addEventListener('click', () => { switchProjectSongByOffset(-1).catch(() => {}); });
+  if (dom.btnProjectSongNext) dom.btnProjectSongNext.addEventListener('click', () => { switchProjectSongByOffset(1).catch(() => {}); });
+  if (dom.projectSongList) {
+    dom.projectSongList.addEventListener('click', (e) => {
+      const loadBtn = e.target.closest('[data-song-load]');
+      if (loadBtn) { loadProjectSong(loadBtn.dataset.songLoad).catch((err) => toast(err.message || 'Could not load that song.', 'error', 5000)); return; }
+      const removeBtn = e.target.closest('[data-song-remove]');
+      if (removeBtn) removeProjectSong(removeBtn.dataset.songRemove);
+    });
+  }
+  if (dom.btnSceneSave) dom.btnSceneSave.addEventListener('click', () => { captureProjectScene('').catch((err) => toast(err.message || 'Could not capture that scene.', 'error', 5000)); });
+  if (dom.btnScenePrev) dom.btnScenePrev.addEventListener('click', () => { launchSceneByOffset(-1).catch(() => {}); });
+  if (dom.btnSceneNext) dom.btnSceneNext.addEventListener('click', () => { launchSceneByOffset(1).catch(() => {}); });
+  if (dom.projectSceneList) {
+    dom.projectSceneList.addEventListener('click', (e) => {
+      const launchBtn = e.target.closest('[data-scene-launch]');
+      if (launchBtn) { launchProjectScene(Number(launchBtn.dataset.sceneLaunch)).catch(() => {}); return; }
+      const upBtn = e.target.closest('[data-scene-up]');
+      if (upBtn) { moveProjectScene(Number(upBtn.dataset.sceneUp), -1); return; }
+      const downBtn = e.target.closest('[data-scene-down]');
+      if (downBtn) { moveProjectScene(Number(downBtn.dataset.sceneDown), 1); return; }
+      const delBtn = e.target.closest('[data-scene-delete]');
+      if (delBtn) deleteProjectScene(Number(delBtn.dataset.sceneDelete));
+    });
+  }
+
   // Portable project files (.prs.json)
   if (dom.btnProjectExport) dom.btnProjectExport.addEventListener('click', exportProjectFile);
   if (dom.btnProjectImport && dom.projectFileInput) {
@@ -5259,6 +6043,7 @@ function loadPrefs() {
   state.padConfigs = loadPadConfigs();
   savedFxPresets = loadSavedFxPresets();
   sessions = loadSessions();
+  liveProject = loadLiveProject();
   state.activeView = 'remix';
 }
 
@@ -5298,6 +6083,7 @@ async function boot() {
   renderServerLibrary([], '');
   updateServerUI();
   renderSessionList();
+  renderProjectUI();
   renderLatestTake();
   renderAiQueue();
   renderSpotifyUI(state.spotifySnap);
@@ -5352,9 +6138,20 @@ if (typeof window !== 'undefined') {
       get midi() { return midi; },
       get midiSampler() { return midiSampler; },
       get midiSnapshot() { return midiSnapshot; },
+      get project() { return liveProject; },
       buildProjectFile,
       applyImportedProject,
       applyProjectMixToCurrentTrack,
+      normalizeLiveProject,
+      captureCurrentProjectSong,
+      captureProjectScene,
+      launchProjectScene,
+      launchSceneByOffset,
+      deleteProjectScene,
+      moveProjectScene,
+      loadProjectSong,
+      switchProjectSongByOffset,
+      selectProjectSongByIndex,
       drainPendingProject: maybeApplyPendingProject,
       get wave() { return waveState; }
     }),

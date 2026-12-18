@@ -379,18 +379,59 @@
         </section>
       </div>
 
+      <section class="panel project-panel">
+        <div class="panel-title-row">
+          <div><p class="eyebrow">MULTI-SONG WORKSPACE</p><h2>Project songs &amp; scenes</h2></div>
+          <span class="status-pill" id="projectSongPill">No project</span>
+        </div>
+        <p class="body-copy">Keep an ordered set of songs in one live project. Each song stores its own track reference, mixer, FX, quantize, loop, cues, pad banks and scene chain. Audio is referenced, not embedded: switching songs reloads the track from the demo, Offline Library or local server when needed.</p>
+        <div class="form-row">
+          <label for="projectNameInput">Project name</label>
+          <input id="projectNameInput" type="text" maxlength="60" placeholder="e.g. Saturday night live set">
+        </div>
+        <div class="button-row">
+          <button id="btnProjectNameSave" class="secondary-btn" type="button">Rename Project</button>
+          <button id="btnProjectSongAdd" class="primary-btn" type="button">Add Current Song</button>
+        </div>
+        <div class="two-col project-columns">
+          <div class="project-column">
+            <div class="panel-title-row project-subhead">
+              <h3 class="subhead">Songs</h3>
+              <div class="button-row compact">
+                <button id="btnProjectSongPrev" class="mini-btn ghost" type="button">◀ Prev</button>
+                <button id="btnProjectSongNext" class="mini-btn ghost" type="button">Next ▶</button>
+              </div>
+            </div>
+            <div id="projectSongList" class="list-stack"><p class="empty-note">No songs in this project yet. Load a track and tap Add Current Song.</p></div>
+          </div>
+          <div class="project-column">
+            <div class="panel-title-row project-subhead">
+              <h3 class="subhead">Scene chain</h3>
+              <div class="button-row compact">
+                <button id="btnScenePrev" class="mini-btn ghost" type="button">◀ Prev</button>
+                <button id="btnSceneSave" class="mini-btn" type="button">Capture Scene</button>
+                <button id="btnSceneNext" class="mini-btn ghost" type="button">Next ▶</button>
+              </div>
+            </div>
+            <p class="fineprint project-song-name">Scenes for <strong id="projectSceneSongName">No song selected</strong></p>
+            <div id="projectSceneList" class="list-stack"><p class="empty-note">Add or load a song to capture scenes.</p></div>
+          </div>
+        </div>
+        <p class="fineprint project-note">Scenes are snapshots, not audio clips. Mapping editor → Project adds Next/Previous Song, Song 1–8, Next/Previous Scene and Launch Scene 1–8 for MIDI pads or transport buttons. If a song’s audio is not on this device, re-import that file in Music.</p>
+      </section>
+
       <section class="panel">
         <div class="panel-title-row">
           <div><p class="eyebrow">PORTABLE BACKUP</p><h2>Project file</h2></div>
           <span class="status-pill" id="projectPill">.prs.json</span>
         </div>
-        <p class="body-copy">Export the current remix, saved sessions, preferences and MIDI profiles/settings into one portable <code>.prs.json</code> file. Audio is <strong>not</strong> embedded: after importing on another device, load or re-import the track and the saved track reference is used when available.</p>
+        <p class="body-copy">Export the live multi-song project (ordered songs + scene chains), saved sessions, preferences and MIDI profiles/settings into one portable <code>.prs.json</code> file. Audio is <strong>not</strong> embedded: stem-cache hints (offline ID, server path, content hash) travel with each song, and the saved track reference is used when available. Legacy single-song project files still import.</p>
         <div class="button-row">
           <button id="btnProjectExport" class="primary-btn" type="button">Export Project</button>
           <button id="btnProjectImport" class="secondary-btn" type="button">Import Project</button>
           <input id="projectFileInput" type="file" accept=".json,.prs.json,application/json" hidden>
         </div>
-        <p class="fineprint" id="projectNote">Import restores MIDI mappings and preferences immediately. Mixer, loop, cues and pad settings apply to the current track; the demo track can be reloaded automatically.</p>
+        <p class="fineprint" id="projectNote">Import restores MIDI mappings and preferences immediately. The active song’s mixer, loop, cues and pad settings apply to the matching loaded track; the demo track can be reloaded automatically. Other songs wait for their tracks or can be loaded from Project songs &amp; scenes.</p>
       </section>
     </section>
 
@@ -593,7 +634,8 @@
             <div class="status-row"><span class="tag verified">Working with setup</span><p><strong>Spotify control &amp; official playback.</strong> Optional Spotify login with your own free Client ID (PKCE), Web API browsing/control and Web Playback SDK in-browser playback where Spotify allows it (Premium, browser support). DRM prevents any remixing; enforced by design.</p></div>
             <div class="status-row"><span class="tag verified">Automated checks</span><p><strong>LX25+ MIDI engine, profiles, Learn, sampler and desktop bridge.</strong> Unit tests cover preset detection (official Presets 1/4/5 CC numbers), pad/knob/fader/transport routing, Learn overrides, keyboard zone and stuck-note protection. Headless browser E2E covers the virtual surface, MIDI simulation, undo/redo, mapping editor, Learn, Program Change switching, panic and sampler voices. <strong>No physical LX25+ was available:</strong> transport CC 102–107 is a community convention and Learnable; hardware behavior is unverified.</p></div>
             <div class="status-row"><span class="tag experimental">Built, verify on your PCs</span><p><strong>Windows 11 and Linux desktop packages.</strong> Electron shell with secure prs:// protocol, NSIS installer/portable exe and AppImage/.deb build jobs. Not yet launched or listened to on the Ryzen 9 5950X / RTX 3060 Ti PC or Ryzen 7 2700 / RTX 2070 Zorin PC. Audio follows the OS default route (Voicemeeter / PipeWire / PulseAudio / ALSA); there is no bundled ASIO or loopback driver.</p></div>
-            <div class="status-row"><span class="tag verified">Working with setup</span><p><strong>Portable project files.</strong> Sessions → Project file exports/imports remix state, sessions, preferences and MIDI profiles as .prs.json. Audio is not embedded; re-import the track audio on another device. Redo history and grouped continuous MIDI gestures are included.</p></div>
+            <div class="status-row"><span class="tag verified">Working with setup</span><p><strong>Multi-song projects &amp; scene chains.</strong> Sessions → Project songs &amp; scenes keeps an ordered set of songs with per-song mixer/FX, quantize, loop, cues, pad banks and captured scene snapshots. Songs and scenes switch from the UI and from MIDI mappings in the Project group. Audio is referenced, not embedded; a song loads from the demo, Offline Library or local server, and missing audio asks for re-import.</p></div>
+            <div class="status-row"><span class="tag verified">Working with setup</span><p><strong>Portable project files.</strong> Sessions → Project file exports/imports the multi-song project with scene chains, saved sessions, preferences and MIDI profiles as .prs.json. Audio is not embedded; stem-cache hints (offline ID, server path, content hash) travel with each song, and legacy single-song files still import. Redo history and grouped continuous MIDI gestures are included.</p></div>
             <div class="status-row"><span class="tag unsupported">Unsupported</span><p><strong>Remixing Spotify audio, Apple Music, DRM streams, or background audio while the screen is locked.</strong> iOS suspends Web Audio when a web app is backgrounded or locked; plain HTML media playback can continue, but live stem processing cannot. Bluetooth adds wireless codec latency, so pads may feel delayed compared with wired/phone-speaker audio.</p></div>
           </div>
         </section>

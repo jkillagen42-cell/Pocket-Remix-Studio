@@ -380,7 +380,7 @@ try {
     };
   });
   check(projectResult.original.format === 'prs-project', 'Project format marker is missing');
-  check(projectResult.original.version === 2, 'Project version is not 2');
+  check(projectResult.original.version === 3, 'Project version is not 3');
   check(projectResult.original.hasMidi, 'Project file is missing MIDI profiles/settings');
   check(projectResult.original.hasTrack, 'Project file is missing the demo track reference');
   check(projectResult.original.hasAudio === false, 'Project file unexpectedly embeds an audio field');
@@ -394,7 +394,289 @@ try {
   check(projectResult.restored.outputId === 'simulated' && projectResult.restored.outputChannel === 5, 'Project import did not restore MIDI output settings');
   check(projectResult.restored.ledFeedback === true && projectResult.restored.clockOut === false, 'Project import did not restore LED/clock settings');
 
-  // Persistence across reload: localStorage restores the edited MIDI profile/action/settings.
+  // Multi-song project + scene chain round-trip, UI and MIDI switching.
+  const multiSong = await page.evaluate(async () => {
+    const api = window.pocketRemixStudio;
+    const waitFor = async (fn, ms = 6000) => {
+      const start = Date.now();
+      while (Date.now() - start < ms) {
+        try { if (fn()) return true; } catch (_) { /* keep waiting */ }
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      }
+      return false;
+    };
+    const pad7 = api.midi.activeProfile().logicalActions.pad7;
+    const pad8 = api.midi.activeProfile().logicalActions.pad8;
+
+    // Capture two scenes on the current song with distinct mix, cue and pad state.
+    api.state.stems.vocals.fader = 0.4;
+    api.state.stems.drums.fader = 0.6;
+    api.state.eq.high = 2;
+    api.state.quantize = 0.5;
+    api.state.cues[0] = 2.5;
+    api.state.padConfigs.cues[0].label = 'Intro Cue';
+    api.state.activeBank = 'cues';
+    api.state.activeTarget = 'vocals';
+    const sceneA1 = await api.captureProjectScene('Intro A');
+
+    api.state.stems.vocals.fader = 0.9;
+    api.state.stems.drums.fader = 0.25;
+    api.state.eq.high = -4;
+    api.state.quantize = 1;
+    api.state.cues[0] = 5.75;
+    api.state.padConfigs.cues[0].label = 'Drop Cue';
+    api.state.activeBank = 'samples';
+    api.state.activeTarget = 'mix';
+    const sceneA2 = await api.captureProjectScene('Drop A');
+
+    const songA = JSON.parse(JSON.stringify(api.project.songs[0]));
+    songA.id = 'song-a';
+    songA.name = 'Song A';
+    songA.mix.stems.vocals.fader = 0.55;
+    songA.mix.stems.bass.fader = 0.44;
+    songA.mix.eq.high = -1;
+    songA.quantize = 0.25;
+    songA.loop = null;
+    songA.cues = [1.25, 3.5, null, null, null, null, null, null];
+    songA.pads.cues[0].label = 'Song A Cue';
+    songA.activeBank = 'cues';
+    songA.activeTarget = 'drums';
+
+    const songB = JSON.parse(JSON.stringify(songA));
+    songB.id = 'song-b';
+    songB.name = 'Song B';
+    songB.track = {
+      name: 'Song B', origin: 'demo', sourceType: 'demo',
+      offlineId: 'offlineB', serverPath: 'Music/B.wav', hash: 'hashB',
+      mime: 'audio/wav', size: 12345,
+      stemCache: { offlineId: 'offlineB', serverPath: 'Music/B.wav', hash: 'hashB' }
+    };
+    songB.mix.stems.vocals.fader = 0.2;
+    songB.mix.stems.bass.fader = 0.8;
+    songB.mix.masterVolume = 0.8;
+    songB.mix.eq = { low: 4, mid: -2, high: 1 };
+    songB.quantize = 1;
+    songB.loop = { start: 1, end: 3 };
+    songB.cues = [9.5, null, null, null, null, null, null, null];
+    songB.pads = JSON.parse(JSON.stringify(songA.pads));
+    songB.pads.cues[0].label = 'Song B Cue';
+    songB.activeBank = 'cues';
+    songB.activeTarget = 'drums';
+    songB.scenes = songA.scenes.map((scene, i) => {
+      const pads = JSON.parse(JSON.stringify(scene.pads));
+      pads.cues[0].label = i === 0 ? 'Verse B Cue' : 'Chorus B Cue';
+      const mix = JSON.parse(JSON.stringify(scene.mix));
+      mix.masterVolume = i === 0 ? 0.5 : 0.7;
+      mix.stems.vocals.fader = i === 0 ? 0.15 : 0.35;
+      mix.stems.bass.fader = i === 0 ? 0.65 : 0.85;
+      return {
+        ...scene,
+        id: `scene-b-${i}`,
+        name: i === 0 ? 'Verse B' : 'Chorus B',
+        mix,
+        quantize: i === 0 ? 1 : 0.25,
+        cues: [i === 0 ? 7.5 : 11.5, null, null, null, null, null, null, null],
+        pads,
+        activeBank: i === 0 ? 'samples' : 'loops',
+        activeTarget: i === 0 ? 'bass' : 'other'
+      };
+    });
+    songB.activeScene = -1;
+
+    const baseProject = JSON.parse(JSON.stringify(api.buildProjectFile()));
+    const imported = JSON.parse(JSON.stringify(baseProject));
+    imported.project = api.normalizeLiveProject({
+      name: 'Saturday Set', songs: [songA, songB], activeSongId: 'song-b'
+    });
+    imported.track = songB.track;
+    imported.grid = songB.grid;
+    imported.mix = songB.mix;
+    imported.quantize = songB.quantize;
+    imported.loop = songB.loop;
+    imported.cues = songB.cues;
+    imported.pads = songB.pads;
+    imported.activeBank = songB.activeBank;
+    imported.activeTarget = songB.activeTarget;
+    await api.applyImportedProject(imported);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    const songRowNames = () => Array.from(document.querySelectorAll('#projectSongList .project-song-item .list-main strong')).map((el) => el.textContent);
+    const sceneRowNames = () => Array.from(document.querySelectorAll('#projectSceneList .project-scene-item .list-main strong')).map((el) => el.textContent);
+    const importedState = {
+      version: baseProject.version,
+      songs: api.project.songs.length,
+      names: api.project.songs.map((s) => s.name),
+      activeSongId: api.project.activeSongId,
+      activeSong: api.project.songs.find((s) => s.id === api.project.activeSongId)?.name || '',
+      sceneNames: api.project.songs[1].scenes.map((s) => s.name),
+      hashB: api.project.songs[1].track.stemCache.hash,
+      offlineB: api.project.songs[1].track.stemCache.offlineId,
+      serverPathB: api.project.songs[1].track.stemCache.serverPath,
+      vocal: api.state.stems.vocals.fader,
+      bass: api.state.stems.bass.fader,
+      cue0: api.state.cues[0],
+      padLabel: api.state.padConfigs.cues[0].label,
+      activeBank: api.state.activeBank,
+      activeTarget: api.state.activeTarget,
+      uiSongNames: songRowNames(),
+      uiSceneNames: sceneRowNames(),
+      uiSceneSong: document.getElementById('projectSceneSongName')?.textContent || '',
+      pill: document.getElementById('projectSongPill')?.textContent || ''
+    };
+
+    // Launch scene 1 (Verse B) through its row button and verify state + activeScene.
+    document.querySelector('#projectSceneList [data-scene-launch="0"]')?.click();
+    const sceneLaunched = await waitFor(() => api.project.songs[1].activeScene === 0 &&
+      Math.abs(api.state.stems.vocals.fader - 0.15) < 1e-9 && Math.abs(api.state.stems.bass.fader - 0.65) < 1e-9);
+    const sceneState = {
+      launched: sceneLaunched,
+      activeScene: api.project.songs[1].activeScene,
+      vocal: api.state.stems.vocals.fader,
+      bass: api.state.stems.bass.fader,
+      cue0: api.state.cues[0],
+      padLabel: api.state.padConfigs.cues[0].label,
+      activeBank: api.state.activeBank,
+      activeTarget: api.state.activeTarget,
+      quantize: api.state.quantize
+    };
+
+    // MIDI: pad 8 → scene.next should launch the second scene (Chorus B).
+    api.midi.setAction('pad8', 'scene.next');
+    api.midi.simulateControl('pad8', 1);
+    api.midi.simulateControl('pad8', 0);
+    const sceneNextOk = await waitFor(() => api.project.songs[1].activeScene === 1 &&
+      Math.abs(api.state.stems.vocals.fader - 0.35) < 1e-9 && api.state.padConfigs.cues[0].label === 'Chorus B Cue');
+    api.midi.setAction('pad8', pad8);
+    const sceneNext = {
+      ok: sceneNextOk,
+      activeScene: api.project.songs[1].activeScene,
+      vocal: api.state.stems.vocals.fader,
+      padLabel: api.state.padConfigs.cues[0].label,
+      activeBank: api.state.activeBank,
+      activeTarget: api.state.activeTarget,
+      quantize: api.state.quantize
+    };
+
+    // MIDI: pad 7 → project.nextSong wraps from Song B to Song A.
+    api.midi.setAction('pad7', 'project.nextSong');
+    api.midi.simulateControl('pad7', 1);
+    api.midi.simulateControl('pad7', 0);
+    const nextSongOk = await waitFor(() => api.project.activeSongId === 'song-a' &&
+      Math.abs(api.state.stems.vocals.fader - 0.55) < 1e-9 && api.state.padConfigs.cues[0].label === 'Song A Cue');
+    api.midi.setAction('pad7', pad7);
+    const nextSong = {
+      ok: nextSongOk,
+      activeSongId: api.project.activeSongId,
+      vocal: api.state.stems.vocals.fader,
+      bass: api.state.stems.bass.fader,
+      cue0: api.state.cues[0],
+      padLabel: api.state.padConfigs.cues[0].label,
+      activeBank: api.state.activeBank,
+      activeTarget: api.state.activeTarget,
+      activeScene: api.project.songs[0].activeScene,
+      uiSongNames: songRowNames(),
+      uiSceneNames: sceneRowNames(),
+      uiSceneSong: document.getElementById('projectSceneSongName')?.textContent || '',
+      pad7Restored: api.midi.activeProfile().logicalActions.pad7,
+      pad8Restored: api.midi.activeProfile().logicalActions.pad8
+    };
+
+    // UI row buttons: load Song B, verify its scenes/state, then load Song A again.
+    document.querySelector('#projectSongList [data-song-load="song-b"]')?.click();
+    const songBLoaded = await waitFor(() => api.project.activeSongId === 'song-b' &&
+      Math.abs(api.state.stems.vocals.fader - 0.35) < 1e-9 && api.project.songs[1].activeScene === 1);
+    const songBUi = {
+      loaded: songBLoaded,
+      activeSongId: api.project.activeSongId,
+      sceneNames: sceneRowNames(),
+      sceneSong: document.getElementById('projectSceneSongName')?.textContent || '',
+      padLabel: api.state.padConfigs.cues[0].label
+    };
+    document.querySelector('#projectSongList [data-song-load="song-a"]')?.click();
+    const songALoaded = await waitFor(() => api.project.activeSongId === 'song-a' &&
+      Math.abs(api.state.stems.vocals.fader - 0.55) < 1e-9);
+    const exported = api.buildProjectFile();
+    const savedProject = JSON.parse(localStorage.getItem('prs_project_v1') || '{}');
+    const finalState = {
+      loaded: songALoaded,
+      activeSongId: api.project.activeSongId,
+      sceneNames: sceneRowNames(),
+      uiSceneSong: document.getElementById('projectSceneSongName')?.textContent || '',
+      uiSongNames: songRowNames(),
+      activeSceneA: api.project.songs[0].activeScene,
+      exportedVersion: exported.version,
+      exportedSongs: exported.project?.songs?.length || 0,
+      exportedActive: exported.project?.activeSongId || '',
+      exportedScenes: exported.project?.songs?.map((s) => s.scenes.length) || [],
+      exportedNames: exported.project?.songs?.map((s) => s.name) || [],
+      exportedHashB: exported.project?.songs?.[1]?.track?.stemCache?.hash || '',
+      exportedOfflineB: exported.project?.songs?.[1]?.track?.stemCache?.offlineId || '',
+      exportedServerB: exported.project?.songs?.[1]?.track?.stemCache?.serverPath || '',
+      topStemCache: exported.track?.stemCache || null,
+      savedSongs: savedProject.songs?.length || 0,
+      savedActive: savedProject.activeSongId || ''
+    };
+    return { pad7, pad8, sceneA1: sceneA1?.name || '', sceneA2: sceneA2?.name || '', importedState, sceneState, sceneNext, nextSong, songBUi, finalState };
+  });
+  const sameList = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  check(multiSong.pad8 === 'loop.toggle:16', `Unexpected pre-scene Pad 8 mapping: ${multiSong.pad8}`);
+  check(multiSong.sceneA1 === 'Intro A' && multiSong.sceneA2 === 'Drop A', 'Scene capture did not return the named scenes');
+  check(multiSong.importedState.version === 3, `Multi-song project version is not 3: ${multiSong.importedState.version}`);
+  check(multiSong.importedState.songs === 2, `Expected 2 imported songs, got ${multiSong.importedState.songs}`);
+  check(sameList(multiSong.importedState.names, ['Song A', 'Song B']), `Unexpected song names: ${JSON.stringify(multiSong.importedState.names)}`);
+  check(multiSong.importedState.activeSongId === 'song-b' && multiSong.importedState.activeSong === 'Song B', 'Imported active song is not Song B');
+  check(sameList(multiSong.importedState.sceneNames, ['Verse B', 'Chorus B']), `Unexpected Song B scene names: ${JSON.stringify(multiSong.importedState.sceneNames)}`);
+  check(multiSong.importedState.hashB === 'hashB' && multiSong.importedState.offlineB === 'offlineB' && multiSong.importedState.serverPathB === 'Music/B.wav',
+    'Imported Song B stem-cache references were not preserved');
+  check(Math.abs(multiSong.importedState.vocal - 0.2) < 1e-9 && Math.abs(multiSong.importedState.bass - 0.8) < 1e-9,
+    'Import did not apply the active Song B mix');
+  check(multiSong.importedState.cue0 === 9.5 && multiSong.importedState.padLabel === 'Song B Cue' &&
+    multiSong.importedState.activeBank === 'cues' && multiSong.importedState.activeTarget === 'drums',
+    'Import did not apply Song B cues/pads/bank/target');
+  check(sameList(multiSong.importedState.uiSongNames, ['Song A', 'Song B']), `UI song rows are wrong: ${JSON.stringify(multiSong.importedState.uiSongNames)}`);
+  check(sameList(multiSong.importedState.uiSceneNames, ['Verse B', 'Chorus B']), `UI scene rows are wrong: ${JSON.stringify(multiSong.importedState.uiSceneNames)}`);
+  check(multiSong.importedState.uiSceneSong === 'Song B', `Scene chain header is wrong: ${multiSong.importedState.uiSceneSong}`);
+  check(/2 songs/.test(multiSong.importedState.pill), `Project pill is wrong: ${multiSong.importedState.pill}`);
+  check(multiSong.sceneState.launched === true, 'Scene row button did not launch Verse B');
+  check(multiSong.sceneState.activeScene === 0 && Math.abs(multiSong.sceneState.vocal - 0.15) < 1e-9 && Math.abs(multiSong.sceneState.bass - 0.65) < 1e-9,
+    'Verse B scene did not apply its mix');
+  check(multiSong.sceneState.cue0 === 7.5 && multiSong.sceneState.padLabel === 'Verse B Cue' &&
+    multiSong.sceneState.activeBank === 'samples' && multiSong.sceneState.activeTarget === 'bass' && multiSong.sceneState.quantize === 1,
+    'Verse B scene did not apply cues/pads/bank/target/quantize');
+  check(multiSong.sceneNext.ok === true, 'MIDI scene.next did not launch Chorus B');
+  check(multiSong.sceneNext.activeScene === 1 && Math.abs(multiSong.sceneNext.vocal - 0.35) < 1e-9 && multiSong.sceneNext.padLabel === 'Chorus B Cue' &&
+    multiSong.sceneNext.activeBank === 'loops' && multiSong.sceneNext.activeTarget === 'other' && multiSong.sceneNext.quantize === 0.25,
+    'MIDI scene.next did not apply the Chorus B scene');
+  check(multiSong.nextSong.ok === true, 'MIDI project.nextSong did not switch to Song A');
+  check(multiSong.nextSong.activeSongId === 'song-a' && Math.abs(multiSong.nextSong.vocal - 0.55) < 1e-9 && Math.abs(multiSong.nextSong.bass - 0.44) < 1e-9,
+    'MIDI project.nextSong did not apply the Song A mix');
+  check(multiSong.nextSong.cue0 === 1.25 && multiSong.nextSong.padLabel === 'Song A Cue' &&
+    multiSong.nextSong.activeBank === 'cues' && multiSong.nextSong.activeTarget === 'drums' && multiSong.nextSong.activeScene === 1,
+    'MIDI project.nextSong did not apply Song A cues/pads/bank/target/scene');
+  check(sameList(multiSong.nextSong.uiSceneNames, ['Intro A', 'Drop A']) && multiSong.nextSong.uiSceneSong === 'Song A',
+    `UI did not refresh for Song A scenes: ${JSON.stringify(multiSong.nextSong.uiSceneNames)} / ${multiSong.nextSong.uiSceneSong}`);
+  check(multiSong.nextSong.pad7Restored === multiSong.pad7 && multiSong.nextSong.pad8Restored === multiSong.pad8,
+    'Temporary project/scene MIDI mappings were not restored');
+  check(multiSong.songBUi.loaded === true && multiSong.songBUi.activeSongId === 'song-b' && sameList(multiSong.songBUi.sceneNames, ['Verse B', 'Chorus B']) &&
+    multiSong.songBUi.sceneSong === 'Song B' && multiSong.songBUi.padLabel === 'Chorus B Cue',
+    `UI Song B load did not restore its saved state/scenes: ${JSON.stringify(multiSong.songBUi)}`);
+  check(multiSong.finalState.loaded === true && multiSong.finalState.activeSongId === 'song-a' && sameList(multiSong.finalState.sceneNames, ['Intro A', 'Drop A']) &&
+    multiSong.finalState.uiSceneSong === 'Song A' && multiSong.finalState.activeSceneA === 1,
+    'UI Song A load did not restore its saved state/scenes');
+  check(multiSong.finalState.exportedVersion === 3 && multiSong.finalState.exportedSongs === 2 &&
+    multiSong.finalState.exportedActive === 'song-a' && sameList(multiSong.finalState.exportedScenes, [2, 2]) &&
+    sameList(multiSong.finalState.exportedNames, ['Song A', 'Song B']),
+    'Exported multi-song project is missing songs/scenes/active song');
+  check(multiSong.finalState.exportedHashB === 'hashB' && multiSong.finalState.exportedOfflineB === 'offlineB' &&
+    multiSong.finalState.exportedServerB === 'Music/B.wav',
+    'Exported Song B stem-cache references were lost');
+  check(multiSong.finalState.topStemCache && typeof multiSong.finalState.topStemCache === 'object' &&
+    ['offlineId', 'serverPath', 'hash'].every((key) => key in multiSong.finalState.topStemCache),
+    'Exported top-level track reference is missing its stemCache object');
+  check(multiSong.finalState.savedSongs === 2 && multiSong.finalState.savedActive === 'song-a',
+    'Live multi-song project was not persisted to localStorage');
+
+  // Persistence across reload: localStorage restores the edited MIDI profile/action/settings and live project.
   pageErrors.length = 0;
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => Boolean(window.pocketRemixStudio?.midi), null, { timeout: 30000 });
@@ -417,7 +699,13 @@ try {
       savedOutputId: savedSettings.outputId || '',
       savedOutputChannel: savedSettings.outputChannel,
       savedLed: savedSettings.ledFeedback,
-      savedClock: savedSettings.clockOut
+      savedClock: savedSettings.clockOut,
+      projectSongs: api.project?.songs?.length || 0,
+      projectNames: api.project?.songs?.map((s) => s.name) || [],
+      projectScenes: api.project?.songs?.map((s) => s.scenes.length) || [],
+      projectActive: api.project?.activeSongId || '',
+      projectHashB: api.project?.songs?.[1]?.track?.stemCache?.hash || '',
+      projectStoredSongs: JSON.parse(localStorage.getItem('prs_project_v1') || '{}').songs?.length || 0
     };
   });
   check(persisted.action === 'loop.toggle:16', `Pad 8 action was not restored after reload: ${persisted.action}`);
@@ -429,11 +717,16 @@ try {
   check(persisted.outputId === 'simulated' && persisted.outputChannel === 5, 'MIDI output settings were not restored after reload');
   check(persisted.savedOutputId === 'simulated' && persisted.savedOutputChannel === 5, 'Saved MIDI settings are missing output settings');
   check(persisted.savedLed === true && persisted.savedClock === false, 'Saved MIDI settings are missing LED/clock settings');
+  check(persisted.projectSongs === 2 && persisted.projectStoredSongs === 2, `Live multi-song project was not restored after reload: ${persisted.projectSongs}/${persisted.projectStoredSongs}`);
+  check(JSON.stringify(persisted.projectNames) === JSON.stringify(['Song A', 'Song B']), `Project song names were not restored after reload: ${JSON.stringify(persisted.projectNames)}`);
+  check(JSON.stringify(persisted.projectScenes) === JSON.stringify([2, 2]), `Scene chains were not restored after reload: ${JSON.stringify(persisted.projectScenes)}`);
+  check(persisted.projectActive === 'song-a', `Active project song was not restored after reload: ${persisted.projectActive}`);
+  check(persisted.projectHashB === 'hashB', `Song stem-cache reference was not restored after reload: ${persisted.projectHashB}`);
 
   if (pageErrors.length) {
     throw new Error(`Page errors during the desktop web-app checks:\n${pageErrors.join('\n')}`);
   }
-  console.log('   PASS — launch, demo, MIDI routing, undo/redo, virtual surface, mapping editor, Learn, sampler, panic, project round-trip and reload persistence.');
+  console.log('   PASS — launch, demo, MIDI routing, undo/redo, virtual surface, mapping editor, Learn, sampler, panic, project round-trip, multi-song scenes and reload persistence.');
 
   console.log('4/4 Mock Web MIDI input: LX25+ detection, note events, disconnect panic, reconnect, CC 120…');
   const midiContext = await browser.newContext({

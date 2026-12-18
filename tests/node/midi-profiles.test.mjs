@@ -4,6 +4,7 @@ import {
   MIDI_PROFILE_FORMAT,
   DEFAULT_KEYBOARD_ZONE,
   MIDI_ACTIONS,
+  ACTION_GROUPS,
   LOGICAL_CONTROLS,
   TRANSPORT_CC,
   defaultLogicalActions,
@@ -19,6 +20,7 @@ import {
   displaySourceForLogical,
   sourceForLogical,
   sourceForVirtualControl,
+  actionOptionsHtml,
   messageToSource,
   parseSourceKey,
   formatSourceKey,
@@ -81,6 +83,34 @@ test('default profiles, logical actions and settings are internally consistent',
   assert.equal(ENCODER_MODES.length, 4);
   assert.equal(encoderModeLabel('relative-offset'), ENCODER_MODES[1].label);
   assert.equal(encoderModeLabel('nope'), ENCODER_MODES[0].label);
+});
+
+test('project and scene MIDI actions are defined, grouped and selectable', () => {
+  assert.ok(ACTION_GROUPS.includes('Project'));
+  const projectActions = [
+    'project.nextSong', 'project.prevSong',
+    ...Array.from({ length: 8 }, (_, i) => `project.song:${i}`),
+    'scene.next', 'scene.prev',
+    ...Array.from({ length: 8 }, (_, i) => `scene.launch:${i}`)
+  ];
+  for (const id of projectActions) {
+    assert.ok(MIDI_ACTIONS[id], `${id} is missing`);
+    assert.equal(MIDI_ACTIONS[id].group, 'Project');
+    assert.ok(MIDI_ACTIONS[id].label.length > 0);
+    assert.equal(MIDI_ACTIONS[id].continuous, undefined);
+  }
+  const html = actionOptionsHtml('scene.launch:3');
+  assert.ok(html.includes('<optgroup label="Project">'));
+  assert.ok(html.includes('<option value="project.nextSong">'));
+  assert.ok(html.includes('value="scene.launch:3" selected'));
+  const out = normalizeProfiles([{
+    id: 'setlist', name: 'Setlist',
+    logicalActions: { pad7: 'project.nextSong', pad8: 'scene.launch:3', footswitch: 'scene.next' }
+  }]);
+  assert.equal(out[0].logicalActions.pad7, 'project.nextSong');
+  assert.equal(out[0].logicalActions.pad8, 'scene.launch:3');
+  assert.equal(out[0].logicalActions.footswitch, 'scene.next');
+  assert.equal(defaultLogicalActions().pad8, 'loop.toggle:8', 'default mappings stay unchanged');
 });
 
 test('normalization clamps zones, rejects bad sources/actions and keeps defaults', () => {

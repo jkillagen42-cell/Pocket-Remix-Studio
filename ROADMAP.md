@@ -1,8 +1,14 @@
 # Pocket Remix Studio — Roadmap
 
-Current release: **v2.0.0 — desktop and MIDI workstation expansion**. The original v1.0 iPhone PWA scope remains implemented. See [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md), [docs/MIDI_GUIDE.md](docs/MIDI_GUIDE.md) and [docs/HARDWARE_COMPATIBILITY.md](docs/HARDWARE_COMPATIBILITY.md).
+Current release: **v2.3.0 — multi-song projects and scene chains**. The original v1.0 iPhone PWA scope remains implemented. See [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md), [docs/MIDI_GUIDE.md](docs/MIDI_GUIDE.md) and [docs/HARDWARE_COMPATIBILITY.md](docs/HARDWARE_COMPATIBILITY.md).
 
 This roadmap covers work that builds naturally on the shipped app. Bugs, failed checks and unverified hardware live in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
+
+## Shipped after v2.0.0
+
+- **v2.1.0** — per-profile relative/endless encoder modes and soft takeover for absolute knobs/faders.
+- **v2.2.0** — MIDI Out feedback/LED conventions, optional MIDI clock/transport out and panic-safe output cleanup.
+- **v2.3.0** — named multi-song live projects, per-song scene chains, UI + Project MIDI mappings, `.prs.json` v3 with `stemCache` references and backward-compatible v2 import.
 
 ## Shipped in v2.0.0
 
@@ -50,11 +56,10 @@ Goal: real AI stem separation with no PC when the phone is capable enough.
 
 ## M4 — Library, projects and sharing
 
-- Add named multi-song projects with scene chains and cue banks across tracks.
 - Add stem-cache management per song and a quick "free up space" action.
+- Add automatic audio recovery for `.prs.json` stem-cache hints (locate/migrate Offline Library files by hash/name) so other-device songs reload without manual re-import.
 - Add optional local-network library browsing over WebDAV/SMB through the companion server.
 - Add batch AI preprocessing with progress across multiple songs and resumable jobs.
-- Extend `.prs.json` with optional stem-cache references or content-hash linking so desktop projects can auto-recover imported audio without embedding copyrighted files.
 
 ## M5 — Verification and contributor workflow
 

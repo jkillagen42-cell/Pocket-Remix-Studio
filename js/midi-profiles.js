@@ -247,7 +247,7 @@ export const TRANSPORT_CC = Object.freeze({
 });
 
 export const ACTION_GROUPS = Object.freeze([
-  'Stems', 'Samples', 'Loops', 'Effects', 'Master', 'Transport', 'Sampler', 'Profile', 'Edit'
+  'Stems', 'Samples', 'Loops', 'Effects', 'Master', 'Transport', 'Sampler', 'Profile', 'Edit', 'Project'
 ]);
 
 const A = (id, label, group, extra = {}) => Object.freeze({ id, label, group, ...extra });
@@ -337,7 +337,29 @@ export const MIDI_ACTIONS = Object.freeze({
 
   // Profiles
   'profile.next': A('profile.next', 'Next performance profile', 'Profile'),
-  'profile.prev': A('profile.prev', 'Previous performance profile', 'Profile')
+  'profile.prev': A('profile.prev', 'Previous performance profile', 'Profile'),
+
+  // Project songs + scene chain
+  'project.nextSong': A('project.nextSong', 'Next project song', 'Project'),
+  'project.prevSong': A('project.prevSong', 'Previous project song', 'Project'),
+  'project.song:0': A('project.song:0', 'Load project song 1', 'Project'),
+  'project.song:1': A('project.song:1', 'Load project song 2', 'Project'),
+  'project.song:2': A('project.song:2', 'Load project song 3', 'Project'),
+  'project.song:3': A('project.song:3', 'Load project song 4', 'Project'),
+  'project.song:4': A('project.song:4', 'Load project song 5', 'Project'),
+  'project.song:5': A('project.song:5', 'Load project song 6', 'Project'),
+  'project.song:6': A('project.song:6', 'Load project song 7', 'Project'),
+  'project.song:7': A('project.song:7', 'Load project song 8', 'Project'),
+  'scene.next': A('scene.next', 'Launch next scene', 'Project'),
+  'scene.prev': A('scene.prev', 'Launch previous scene', 'Project'),
+  'scene.launch:0': A('scene.launch:0', 'Launch scene 1', 'Project'),
+  'scene.launch:1': A('scene.launch:1', 'Launch scene 2', 'Project'),
+  'scene.launch:2': A('scene.launch:2', 'Launch scene 3', 'Project'),
+  'scene.launch:3': A('scene.launch:3', 'Launch scene 4', 'Project'),
+  'scene.launch:4': A('scene.launch:4', 'Launch scene 5', 'Project'),
+  'scene.launch:5': A('scene.launch:5', 'Launch scene 6', 'Project'),
+  'scene.launch:6': A('scene.launch:6', 'Launch scene 7', 'Project'),
+  'scene.launch:7': A('scene.launch:7', 'Launch scene 8', 'Project')
 });
 
 export const LOGICAL_CONTROLS = Object.freeze([
