@@ -455,6 +455,7 @@ function buildChannelStrips() {
         state.stems[key].fader = clamp(pct, 0, 1);
         applyStemState(key);
         state.waveDirty = true;
+        if (midi) midi.resetContinuous();
       },
       onStart: pushHistory,
       resetPct: 0.82
@@ -466,6 +467,7 @@ function buildChannelStrips() {
       state.masterVolume = clamp(pct, 0, 1);
       if (engine.initialized) engine.setMasterVolume(state.masterVolume);
       dom.masterVal.textContent = `${Math.round(state.masterVolume * 100)}%`;
+      if (midi) midi.resetContinuous();
     },
     onStart: pushHistory,
     resetPct: 0.85
@@ -736,6 +738,7 @@ function applySelectedFxPreset() {
   if (!preset) return;
   pushHistory();
   state.racks = normalizeRacks(preset.values);
+  if (midi) midi.resetContinuous();
   for (const target of TARGETS) {
     for (const fx of EFFECT_IDS) if (engine.initialized) engine.setRackValue(target, fx, state.racks[target][fx]);
   }
@@ -779,6 +782,7 @@ function clearCurrentTargetFx() {
     state.racks[target][id] = 0;
     if (engine.initialized) engine.setRackValue(target, id, 0);
   }
+  if (midi) midi.resetContinuous();
   renderFxGrid();
   toast(`Cleared ${TARGET_LABELS[target]} effects`);
 }
@@ -4692,6 +4696,7 @@ function bindEvents() {
       state.eq[band] = clamp(Number(input.value) || 0, -12, 12);
       output.textContent = signed(state.eq[band]);
       if (engine.initialized) engine.setMasterEq(state.eq.low, state.eq.mid, state.eq.high);
+      if (midi) midi.resetContinuous();
     });
   }
 
@@ -4702,6 +4707,7 @@ function bindEvents() {
   dom.tempoSlider.addEventListener('input', () => {
     state.tempoPercent = clamp(Number(dom.tempoSlider.value) || 100, 75, 125);
     if (engine.initialized) engine.setTempo(state.tempoPercent / 100);
+    if (midi) midi.resetContinuous();
     refreshBpmUI();
   });
   const pitchStart = () => pushHistory();
@@ -4710,6 +4716,7 @@ function bindEvents() {
   dom.pitchSlider.addEventListener('input', () => {
     state.pitchSemitones = clamp(Number(dom.pitchSlider.value) || 0, -12, 12);
     if (engine.initialized) engine.setPitch(state.pitchSemitones);
+    if (midi) midi.resetContinuous();
     refreshBpmUI();
   });
   let tapTimes = [];
@@ -4790,6 +4797,7 @@ function bindEvents() {
     if (!EFFECT_IDS.includes(fx)) return;
     state.racks[state.activeTarget][fx] = clamp(Number(slider.value) / 100, 0, 1);
     if (engine.initialized) engine.setRackValue(state.activeTarget, fx, state.racks[state.activeTarget][fx]);
+    if (midi) midi.resetContinuous();
     renderFxGrid();
   });
   dom.fxGrid.addEventListener('pointerdown', (e) => { if (e.target.closest('input[data-fx-slider]')) pushHistory(); });
@@ -4801,6 +4809,7 @@ function bindEvents() {
     pushHistory();
     state.racks[state.activeTarget][fx] = 0;
     if (engine.initialized) engine.setRackValue(state.activeTarget, fx, 0);
+    if (midi) midi.resetContinuous();
     renderFxGrid();
   });
   dom.btnFxReset.addEventListener('click', clearCurrentTargetFx);
