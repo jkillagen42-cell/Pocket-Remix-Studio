@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>Pocket Remix Studio</title>
+  <meta name="description" content="A touch-first stem remixing studio for iPhone. Separate vocals, drums, bass and other, loop, apply FX and record live remixes.">
+  <meta name="theme-color" content="#07090d">
+  <meta name="color-scheme" content="dark">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Pocket Remix">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./css/app.css">
+</head>
+<body>
+<div id="app" class="app" data-mode="beginner">
+  <!-- First-gesture audio unlock -->
+  <div id="startup" class="startup-overlay" role="dialog" aria-modal="true" aria-labelledby="startupTitle">
+    <div class="startup-card">
+      <div class="startup-logo" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+      <p class="eyebrow">POCKET REMIX STUDIO</p>
+      <h1 id="startupTitle">Your pocket stem deck.</h1>
+      <p class="startup-copy">Mute the drums, loop the bass, throw reverb on the vocal and record it live. Everything runs on this device. Tap once to unlock the audio engine.</p>
+      <button id="btnLaunch" class="primary-btn launch-btn" type="button">Launch Studio</button>
+      <p class="startup-note">Headphones recommended. Bluetooth works, with normal wireless latency.</p>
+    </div>
+  </div>
+
+  <header class="topbar">
+    <div class="brand" aria-label="Pocket Remix Studio">
+      <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+      <div class="brand-text"><strong>POCKET REMIX</strong><small>STUDIO</small></div>
+    </div>
+    <div class="track-pill" id="trackPill">
+      <span class="track-dot" id="trackDot"></span>
+      <span class="track-pill-text"><span id="trackTitle">No track loaded</span><span id="trackBadge" class="badge">DEMO</span></span>
+    </div>
+    <div class="top-actions">
+      <button id="btnMode" class="chip-btn" type="button" title="Switch interface mode">Beginner</button>
+      <button id="btnSettings" class="icon-btn" type="button" aria-label="Open settings">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M8 14v6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="views">
+    <!-- ============================= REMIX ============================= -->
+    <section id="view-remix" class="view active" aria-label="Remix console">
+      <div class="remix-layout">
+        <div class="remix-main">
+          <!-- Deck / waveform / transport -->
+          <section class="panel deck-panel">
+            <div class="deck-head">
+              <div class="deck-title-wrap">
+                <p class="eyebrow">NOW REMIXING</p>
+                <h1 id="deckTitle">Neon Nights</h1>
+              </div>
+              <div class="deck-badges">
+                <span class="badge strong" id="stemSourceBadge">ORIGINAL STEMS</span>
+                <span class="badge" id="keyBadge">100 BPM</span>
+              </div>
+            </div>
+
+            <div class="wave-wrap" id="waveWrap">
+              <canvas id="waveform" aria-label="Interactive song waveform. Drag to seek."></canvas>
+              <div class="wave-loop-label" id="waveLoopLabel" hidden></div>
+              <div class="wave-empty" id="waveEmpty">Load a song from Music to begin</div>
+            </div>
+
+            <div class="wave-time-row">
+              <span id="timeCurrent">0:00</span>
+              <span id="loopSummary" class="loop-summary">No loop</span>
+              <span id="timeDuration">0:00</span>
+            </div>
+
+            <div class="transport-row">
+              <div class="transport-buttons">
+                <button id="btnRestart" class="t-btn" type="button" aria-label="Restart">Restart</button>
+                <button id="btnPlay" class="play-btn" type="button" aria-label="Play"><span class="play-icon" aria-hidden="true"></span><span id="playLabel">Play</span></button>
+              </div>
+              <div class="loop-tools">
+                <button id="btnLoop" class="t-btn toggle" type="button">Loop</button>
+                <button id="btnLoopIn" class="t-btn small advanced-only" type="button">In</button>
+                <button id="btnLoopOut" class="t-btn small advanced-only" type="button">Out</button>
+                <button id="btnLoopDrag" class="t-btn small advanced-only" type="button">Select</button>
+                <button id="btnLoopClear" class="t-btn small ghost advanced-only" type="button">Clear</button>
+              </div>
+            </div>
+
+            <div class="transport-meta">
+              <div class="bpm-box">
+                <div class="bpm-main"><span class="meta-label">BPM</span><strong id="bpmDisplay">100</strong></div>
+                <div class="bpm-actions"><button id="btnTapTempo" class="mini-btn" type="button">Tap</button><button id="btnBpmEdit" class="mini-btn advanced-only" type="button">Edit</button></div>
+              </div>
+              <div class="slider-control tempo-control">
+                <div class="slider-head"><label for="tempoSlider">Tempo</label><output id="tempoOut">0%</output></div>
+                <input id="tempoSlider" type="range" min="75" max="125" step="1" value="100" aria-label="Tempo percent">
+                <div class="slider-scale"><span>75%</span><span>100%</span><span>125%</span></div>
+              </div>
+              <div class="slider-control pitch-control">
+                <div class="slider-head"><label for="pitchSlider">Pitch</label><output id="pitchOut">0 st</output></div>
+                <input id="pitchSlider" type="range" min="-12" max="12" step="1" value="0" aria-label="Pitch semitones">
+                <div class="slider-scale"><span>-12</span><span>0</span><span>+12</span></div>
+              </div>
+            </div>
+            <p class="fineprint">Turntable-linked: tempo changes pitch like vinyl; the Pitch control adds up to ±12 semitones on top. <button id="btnBpmHelp" class="text-btn" type="button">About BPM / grid</button></p>
+          </section>
+
+          <!-- Mixer -->
+          <section class="panel mixer-panel">
+            <div class="panel-title-row">
+              <div><p class="eyebrow">MIXING CONSOLE</p><h2>Stem Mixer</h2></div>
+              <div class="mixer-actions">
+                <button id="btnUndo" class="mini-btn" type="button" disabled>Undo</button>
+                <button id="btnReset" class="mini-btn" type="button">Reset</button>
+              </div>
+            </div>
+            <div class="console-grid">
+              <div id="channelStrips" class="channel-strips"></div>
+              <div class="master-strip" aria-label="Master channel">
+                <div class="strip-title-row"><span class="strip-dot master-dot"></span><strong>MASTER</strong></div>
+                <div class="master-body">
+                  <div class="fader-wrap" id="masterFader"></div>
+                  <div class="meter master-meter" id="masterMeter" aria-hidden="true"><span class="meter-fill"></span><span class="meter-peak"></span></div>
+                </div>
+                <div class="fader-value" id="masterVal">85%</div>
+                <div class="master-eq advanced-only">
+                  <label class="eq-mini"><span>Low</span><input id="eqLow" type="range" min="-12" max="12" step="1" value="0"><output id="eqLowOut">0</output></label>
+                  <label class="eq-mini"><span>Mid</span><input id="eqMid" type="range" min="-12" max="12" step="1" value="0"><output id="eqMidOut">0</output></label>
+                  <label class="eq-mini"><span>High</span><input id="eqHigh" type="range" min="-12" max="12" step="1" value="0"><output id="eqHighOut">0</output></label>
+                </div>
+                <div class="limiter-badge" id="limiterState">AUTO LIMIT ON</div>
+              </div>
+            </div>
+            <div class="quick-modes">
+              <button id="btnVocalIso" class="quick-btn pink" type="button">Vocal Isolate</button>
+              <button id="btnInstrumental" class="quick-btn blue" type="button">Instrumental</button>
+              <button id="btnReverse" class="quick-btn amber" type="button">Reverse</button>
+            </div>
+            <p class="fineprint" id="stemQualityNote">Instant DSP stems: fast heuristic split. For studio-grade vocals/drums/bass, connect the optional local Demucs server.</p>
+          </section>
+
+          <!-- Live output bar -->
+          <section class="panel record-bar">
+            <button id="btnRecord" class="record-btn" type="button"><span class="rec-dot"></span><span id="recordLabel">Record live remix</span></button>
+            <span id="recordStatus" class="record-status">Ready to capture your performance</span>
+            <div class="record-actions">
+              <button id="btnExport" class="mini-btn" type="button">Export WAV</button>
+              <button id="btnSaveSession" class="mini-btn" type="button">Save Session</button>
+            </div>
+          </section>
+        </div>
+
+        <div class="remix-side">
+          <!-- Performance pads -->
+          <section class="panel pads-panel">
+            <div class="panel-title-row">
+              <div><p class="eyebrow">LIVE PERFORMANCE</p><h2 id="padBankTitle">Loops</h2></div>
+              <button id="btnPadEdit" class="mini-btn advanced-only" type="button">Edit Pads</button>
+            </div>
+            <div class="pad-banks" id="padBanks" role="tablist" aria-label="Pad banks">
+              <button class="pad-bank-btn active" data-bank="loops" type="button" role="tab">Loops</button>
+              <button class="pad-bank-btn" data-bank="live" type="button" role="tab">Live FX</button>
+              <button class="pad-bank-btn" data-bank="cues" type="button" role="tab">Hot Cues</button>
+              <button class="pad-bank-btn" data-bank="samples" type="button" role="tab">Samples</button>
+            </div>
+            <div id="padGrid" class="pad-grid" aria-live="polite"></div>
+            <div class="pad-foot">
+              <span id="padFootText">Tap a loop pad to jump in on the next beat. Tap again to release.</span>
+              <button id="btnSampleCapture" class="mini-btn" type="button" hidden>Capture 1 Beat</button>
+              <label class="quantize-inline">Quantize
+                <select id="quantizeSelect" aria-label="Quantize grid">
+                  <option value="1">1 beat</option>
+                  <option value="0.5">1/2 beat</option>
+                  <option value="0.25">1/4 beat</option>
+                  <option value="0">Off</option>
+                </select>
+              </label>
+            </div>
+          </section>
+
+          <!-- FX Rack -->
+          <section class="panel fx-panel" id="fxPanel">
+            <div class="panel-title-row fx-head">
+              <div><p class="eyebrow">COLOR &amp; SPACE</p><h2>FX Rack</h2></div>
+              <button id="btnFxReset" class="mini-btn" type="button">Clear Target</button>
+            </div>
+            <div class="fx-target-row">
+              <span class="meta-label">TARGET</span>
+              <div class="fx-targets" id="fxTargets" role="group" aria-label="Effects target">
+                <button class="fx-target-btn active" data-target="mix" type="button">Mix</button>
+                <button class="fx-target-btn" data-target="vocals" type="button">Vocals</button>
+                <button class="fx-target-btn" data-target="drums" type="button">Drums</button>
+                <button class="fx-target-btn" data-target="bass" type="button">Bass</button>
+                <button class="fx-target-btn" data-target="other" type="button">Other</button>
+              </div>
+            </div>
+            <div class="fx-presets">
+              <select id="fxPresetSelect" aria-label="FX preset">
+                <option value="">Factory &amp; favorite presets…</option>
+              </select>
+              <button id="btnFxPresetApply" class="mini-btn" type="button">Apply</button>
+              <button id="btnFxPresetSave" class="mini-btn" type="button">Save Favorite</button>
+              <button id="btnFxPresetDelete" class="mini-btn ghost" type="button">Delete</button>
+            </div>
+            <div id="fxGrid" class="fx-grid"></div>
+            <p class="fineprint">Every target has its own rack: put reverb on Vocals, bitcrush Drums and filter the Mix at the same time. Tap an effect name to zero that effect.</p>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================= LIBRARY ============================= -->
+    <section id="view-library" class="view" aria-label="Music library">
+      <div class="view-head">
+        <div><p class="eyebrow">YOUR MUSIC</p><h1>Music &amp; Stem Import</h1></div>
+        <span class="status-pill" id="serverPill">Server off</span>
+      </div>
+
+      <div class="two-col">
+        <section class="panel">
+          <h2>Import audio files</h2>
+          <p class="body-copy">Choose music you own or are authorized to remix from iPhone Files, iCloud Drive or local storage. MP3, WAV, FLAC, AAC and M4A are accepted; actual decode support is reported below for this browser.</p>
+          <input id="fileInput" type="file" accept="audio/*,.mp3,.wav,.flac,.aac,.m4a,.mp4,.ogg,.opus" multiple hidden>
+          <div class="button-row">
+            <button id="btnPickFiles" class="primary-btn" type="button">Choose Audio Files</button>
+            <button id="btnLoadDemo" class="secondary-btn" type="button">Load Demo Track</button>
+          </div>
+          <div class="form-row">
+            <label for="splitModeSelect">Automatic stem separation</label>
+            <select id="splitModeSelect">
+              <option value="instant">Instant split on this iPhone (fast DSP, offline)</option>
+              <option value="server">Neural 4-stem split via local Demucs server (higher quality)</option>
+            </select>
+          </div>
+          <p class="fineprint" id="splitModeHelp">Instant split runs in about a second using center/band/transient DSP. It is useful for remixing but is not true AI separation; expect bleed between stems.</p>
+          <div class="notice" id="capabilityNotice">Checking audio format support…</div>
+        </section>
+
+        <section class="panel">
+          <h2>Local preprocessing server</h2>
+          <p class="body-copy">Optional, free and open source. Runs Meta's Demucs (MIT) on your Windows or Linux PC with an RTX 3060 Ti / RTX 2070, keeps audio on your network and caches finished stems so reloading is instant.</p>
+          <div class="form-row inline-form">
+            <label for="serverUrlInput">Server URL</label>
+            <div class="input-with-btn"><input id="serverUrlInput" type="url" inputmode="url" autocomplete="off" placeholder="https://pocket-remix.tailnet.ts.net"><button id="btnServerSave" class="secondary-btn" type="button">Save &amp; Test</button></div>
+          </div>
+          <div class="server-card" id="serverStatusCard">
+            <div class="server-status-line"><span class="status-dot" id="serverDot"></span><strong id="serverStatusTitle">Not connected</strong></div>
+            <p id="serverStatusDetail" class="fineprint">The server is optional. You can remix fully offline without it.</p>
+            <div class="button-row"><button id="btnServerRefresh" class="mini-btn" type="button" disabled>Refresh status</button><button id="btnServerClear" class="mini-btn ghost" type="button">Forget server</button></div>
+          </div>
+        </section>
+      </div>
+
+      <div class="two-col">
+        <section class="panel">
+          <div class="panel-title-row"><div><p class="eyebrow">ON THIS DEVICE</p><h2>Offline Library</h2></div><span class="mini-count" id="offlineCount">0 tracks</span></div>
+          <p class="fineprint">Imported files are copied into this browser's offline storage so saved sessions can reload after a restart. Tap a track to decode and re-split it on-device.</p>
+          <div id="offlineLibrary" class="list-stack"><p class="empty-note">No imported tracks yet.</p></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-title-row"><div><p class="eyebrow">ON YOUR NETWORK</p><h2>Server Music Library</h2></div><button id="btnServerLibrary" class="mini-btn" type="button" disabled>Refresh</button></div>
+          <p class="fineprint">Point the server at a folder of music with <code>PRS_MUSIC_DIR</code>. Files stay on your PC and stream directly to the studio.</p>
+          <div id="serverLibrary" class="list-stack"><p class="empty-note">Connect the local server to browse its library.</p></div>
+          <div class="ai-queue" id="aiQueue" hidden>
+            <div class="panel-title-row"><h3>Preprocessing Queue</h3><span class="mini-count" id="aiQueueCount"></span></div>
+            <div id="aiQueueList" class="list-stack compact"></div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ============================= SPOTIFY ============================= -->
+    <section id="view-spotify" class="view" aria-label="Spotify">
+      <div class="view-head">
+        <div><p class="eyebrow">OFFICIAL PLAYBACK ONLY</p><h1>Spotify</h1></div>
+        <span class="status-pill" id="spotifyPill">Not connected</span>
+      </div>
+
+      <div class="notice warning">
+        <strong>Playback and browsing only — no remixing.</strong> Spotify's Developer Policy prohibits altering Spotify content, and its DRM-protected streams never expose raw audio to apps. Pocket Remix Studio does not split, loop, pitch-shift or process Spotify audio. Remixable tracks must be imported from files you own or are authorized to remix. Official playback needs Spotify Premium and your own free Spotify developer Client ID.
+      </div>
+
+      <div class="two-col">
+        <section class="panel" id="spotifySetupPanel">
+          <h2>Connect Spotify</h2>
+          <div class="form-row">
+            <label for="spotifyClientId">Spotify Client ID</label>
+            <input id="spotifyClientId" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your Client ID from developer.spotify.com">
+          </div>
+          <div class="form-row">
+            <label>Redirect URI to add in your Spotify app settings</label>
+            <div class="copy-row"><code id="spotifyRedirectUri">…</code><button id="btnCopyRedirect" class="mini-btn" type="button">Copy</button></div>
+          </div>
+          <p class="fineprint">Create a free app in the Spotify Developer Dashboard, add the exact Redirect URI above, then paste its Client ID. This uses Authorization Code + PKCE directly from your phone; no client secret and no paid service are needed.</p>
+          <div class="button-row">
+            <button id="btnSpotifyLogin" class="primary-btn spotify-btn" type="button">Connect with Spotify</button>
+            <button id="btnSpotifyLogout" class="secondary-btn" type="button" hidden>Disconnect</button>
+          </div>
+          <p class="fineprint" id="spotifyAuthDetail">Premium account required for in-browser playback and playback control.</p>
+        </section>
+
+        <section class="panel" id="spotifyPlayerPanel">
+          <div class="panel-title-row"><div><p class="eyebrow">SPOTIFY CONNECT</p><h2>Official Player</h2></div><span class="status-pill" id="spotifyDevicePill">No device</span></div>
+          <div class="sp-now">
+            <div class="sp-art" id="spNowArt" aria-hidden="true"></div>
+            <div class="sp-meta"><strong id="spNowTitle">Nothing playing</strong><span id="spNowArtist">Connect and choose a track below</span><span class="fineprint" id="spNowStatus">Not connected</span></div>
+          </div>
+          <div class="sp-controls">
+            <button id="spPrev" class="t-btn" type="button">Prev</button>
+            <button id="spPlay" class="play-btn compact" type="button">Play</button>
+            <button id="spNext" class="t-btn" type="button">Next</button>
+            <button id="spTransfer" class="t-btn small" type="button">Use This Browser</button>
+          </div>
+          <div class="form-row inline-form sp-device-row">
+            <label for="spDeviceSelect">Playback device</label>
+            <div class="input-with-btn">
+              <select id="spDeviceSelect" aria-label="Spotify playback device">
+                <option value="active">Active Spotify device</option>
+              </select>
+              <button id="btnSpDevices" class="mini-btn" type="button">Refresh</button>
+            </div>
+          </div>
+          <p class="fineprint" id="spSdkNote">In-browser streaming uses Spotify's Web Playback SDK (Premium). If iOS blocks or the SDK cannot start, use “Use This Browser” to control the Spotify app on another device via the Web API.</p>
+        </section>
+      </div>
+
+      <section class="panel" id="spotifyBrowsePanel">
+        <div class="panel-title-row"><div><p class="eyebrow">YOUR SPOTIFY LIBRARY</p><h2>Browse &amp; Play</h2></div></div>
+        <div class="sp-browse-tabs" id="spBrowseTabs">
+          <button class="pad-bank-btn active" data-sptab="playlists" type="button">Playlists</button>
+          <button class="pad-bank-btn" data-sptab="liked" type="button">Liked Songs</button>
+          <button class="pad-bank-btn" data-sptab="search" type="button">Search</button>
+        </div>
+        <div class="sp-search-row" id="spSearchRow" hidden>
+          <input id="spSearchInput" type="search" placeholder="Search tracks, artists…" autocomplete="off">
+          <button id="btnSpSearch" class="secondary-btn" type="button">Search</button>
+        </div>
+        <div id="spList" class="list-stack"><p class="empty-note">Connect Spotify to browse your playlists.</p></div>
+      </section>
+    </section>
+
+    <!-- ============================= SESSIONS ============================= -->
+    <section id="view-sessions" class="view" aria-label="Sessions and recordings">
+      <div class="view-head">
+        <div><p class="eyebrow">CAPTURE &amp; RECALL</p><h1>Sessions &amp; Recordings</h1></div>
+      </div>
+
+      <div class="two-col">
+        <section class="panel">
+          <h2>Save current remix</h2>
+          <p class="body-copy">Saves the loaded track reference, mixer, loops, hot cues, FX racks, EQ, tempo, pitch and pad layout. Captured sample pads and a live recording are not embedded.</p>
+          <div class="form-row">
+            <label for="sessionNameInput">Session name</label>
+            <input id="sessionNameInput" type="text" maxlength="60" placeholder="e.g. Sunday night vocal flip">
+          </div>
+          <div class="button-row"><button id="btnSessionSave" class="primary-btn" type="button">Save Session</button></div>
+          <h3 class="subhead">Saved sessions</h3>
+          <div id="sessionList" class="list-stack"><p class="empty-note">No saved sessions yet.</p></div>
+        </section>
+
+        <section class="panel">
+          <h2>Recording &amp; export</h2>
+          <p class="body-copy">“Record live remix” captures everything you hear, including pad hits, loops, fader moves and FX, using the browser's audio recorder. “Export WAV” renders the current mix offline, including active loop repeats and effects (bitcrusher is approximated offline).</p>
+          <div class="button-row">
+            <button id="btnRecord2" class="record-btn" type="button"><span class="rec-dot"></span><span id="recordLabel2">Record live remix</span></button>
+            <button id="btnExport2" class="primary-btn" type="button">Export WAV</button>
+          </div>
+          <p class="fineprint" id="recordStatus2">The live recorder captures from the master output while the transport is running.</p>
+          <h3 class="subhead">Latest take</h3>
+          <div id="recordingResult" class="recording-result"><p class="empty-note">No take yet. Record a performance or export a WAV.</p></div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ============================= GUIDE ============================= -->
+    <section id="view-guide" class="view" aria-label="Guide and feature status">
+      <div class="view-head">
+        <div><p class="eyebrow">FIELD MANUAL</p><h1>Guide &amp; Feature Status</h1></div>
+      </div>
+      <div class="two-col">
+        <section class="panel">
+          <h2>Quick start</h2>
+          <ol class="guide-list">
+            <li><strong>Launch and press Play.</strong> An original synthesized demo track loads on first run so every control can be tested immediately.</li>
+            <li><strong>Mix the four stems.</strong> Drag the colorful faders; M mutes, S solos. Vocal Isolate and Instrumental are one-tap shortcuts.</li>
+            <li><strong>Perform with pads.</strong> Loop pads sync to the next beat or grid boundary. Hold Beat Repeat, Stutter or Drum Roll to loop the current slice; release to continue.</li>
+            <li><strong>Shape the sound.</strong> Pick a target in the FX Rack (Mix or a single stem), then drag effect knobs. Tap a knob label to reset that effect.</li>
+            <li><strong>Import your own song.</strong> Music → Choose Audio Files. Pick Instant split or configure the local Demucs server for neural stems.</li>
+            <li><strong>Capture it.</strong> Record Live, Export WAV, or save the session to reload later.</li>
+          </ol>
+          <h3 class="subhead">iPhone 11 install</h3>
+          <ol class="guide-list">
+            <li>Open this page in Safari on the iPhone (open the preview link in Safari from the share menu).</li>
+            <li>Tap Share → <strong>Add to Home Screen</strong> → Add. Launch from the new Pocket Remix icon.</li>
+            <li>Portrait and landscape both work. Rotate with the phone unlocked.</li>
+          </ol>
+        </section>
+
+        <section class="panel">
+          <h2>What is verified, experimental, and unsupported</h2>
+          <div class="status-matrix" id="statusMatrix">
+            <div class="status-row"><span class="tag verified">Working</span><p><strong>On-device remix engine.</strong> Four-stem Web Audio playback, faders, mute/solo, meters, waveform seek, native looping, hot cues, sample pads, 10 effects per target, master 3-band EQ, limiter, live recording and offline WAV export. Tested in the iPhone 11 WebKit preview for launch, engine/worklets, demo load, controls, DSP split, sample capture, storage and WAV bounce. Keep the app on screen for audible playback: iOS suspends Web Audio when the page is backgrounded.</p></div>
+            <div class="status-row"><span class="tag verified">Working</span><p><strong>Instant DSP stem split.</strong> Fast local heuristic separation (center extraction, band filtering, transient gating, residual “other”). Not AI; quality varies by mix and can leave bleed.</p></div>
+            <div class="status-row"><span class="tag experimental">Optional server</span><p><strong>Neural 4-stem separation.</strong> Provided FastAPI + Meta Demucs (htdemucs, MIT license) server for your RTX 3060 Ti / RTX 2070. Requires running code on your PC, Python + PyTorch CUDA, and reachable HTTPS for PWA use. Not run on your PCs here.</p></div>
+            <div class="status-row"><span class="tag experimental">Experimental</span><p><strong>In-browser neural separation.</strong> The research found ONNX Demucs ports (~136–166 MB models) that run in WASM, but mobile benchmarks are slow (seconds per 7.8 s chunk) and iPhone 11 memory limits make it impractical for automatic full-song splits. It is not bundled.</p></div>
+            <div class="status-row"><span class="tag verified">Working with setup</span><p><strong>Spotify control &amp; official playback.</strong> Optional Spotify login with your own free Client ID (PKCE), Web API browsing/control and Web Playback SDK in-browser playback where Spotify allows it (Premium, browser support). DRM prevents any remixing; enforced by design.</p></div>
+            <div class="status-row"><span class="tag unsupported">Unsupported</span><p><strong>Remixing Spotify audio, Apple Music, DRM streams, or background audio while the screen is locked.</strong> iOS suspends Web Audio when a web app is backgrounded or locked; plain HTML media playback can continue, but live stem processing cannot. Bluetooth adds wireless codec latency, so pads may feel delayed compared with wired/phone-speaker audio.</p></div>
+          </div>
+        </section>
+      </div>
+      <section class="panel">
+        <h2>Audio behavior notes</h2>
+        <div class="notes-grid">
+          <div><h3>Formats</h3><p>MP3, WAV, FLAC, AAC and M4A are accepted by the picker. Safari's decoder decides what actually opens; the Music tab displays a live capability check. Very long songs use significant memory for four float stems.</p></div>
+          <div><h3>Latency</h3><p>The engine requests an interactive Web Audio context. Touch-to-sound should feel immediate on the iPhone 11's A13; Bluetooth adds roughly 120–250 ms. Pad triggering is quantized to the beat grid to stay musical despite that delay.</p></div>
+          <div><h3>Spring-saving stems</h3><p>Your PC's server caches by file content hash. Queue several songs ahead in Music → Preprocessing Queue; later loads are cache hits. Demucs htdemucs fits comfortably in 8 GB VRAM using a 7 s segment.</p></div>
+          <div><h3>Privacy</h3><p>Imported audio stays in this browser or goes only to the local server URL you configure. Spotify tokens are kept in this browser's storage. No analytics, accounts or paid APIs are included.</p></div>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <nav class="tabbar" aria-label="Primary">
+    <button class="tab-btn active" data-view="remix" type="button"><span class="tab-glyph glyph-remix" aria-hidden="true"></span><span>Remix</span></button>
+    <button class="tab-btn" data-view="library" type="button"><span class="tab-glyph glyph-library" aria-hidden="true"></span><span>Music</span></button>
+    <button class="tab-btn" data-view="spotify" type="button"><span class="tab-glyph glyph-spotify" aria-hidden="true"></span><span>Spotify</span></button>
+    <button class="tab-btn" data-view="sessions" type="button"><span class="tab-glyph glyph-sessions" aria-hidden="true"></span><span>Sessions</span></button>
+    <button class="tab-btn" data-view="guide" type="button"><span class="tab-glyph glyph-guide" aria-hidden="true"></span><span>Guide</span></button>
+  </nav>
+
+  <!-- Processing overlay -->
+  <div id="processingOverlay" class="overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="procTitle">
+    <div class="processing-card">
+      <div class="spinner" aria-hidden="true"></div>
+      <p class="eyebrow" id="procKicker">PREPARING SONG</p>
+      <h2 id="procTitle">Loading audio…</h2>
+      <p id="procDetail" class="processing-detail">Decoding and analyzing the track.</p>
+      <div class="progress-track"><span id="procBar" class="progress-fill"></span></div>
+      <span id="procPercent" class="progress-percent">0%</span>
+      <p id="procNote" class="fineprint"></p>
+    </div>
+  </div>
+
+  <!-- Settings dialog -->
+  <dialog id="settingsDialog" class="sheet">
+    <form method="dialog" class="sheet-card">
+      <div class="sheet-head"><div><p class="eyebrow">STUDIO SETTINGS</p><h2>Preferences</h2></div><button class="icon-btn" value="close" aria-label="Close settings" type="submit">×</button></div>
+      <div class="form-row">
+        <label class="switch-row"><span><strong>Advanced mode</strong><small>Show loop In/Out, BPM editing, pad editing and extra fine print.</small></span><input id="settingsAdvanced" type="checkbox"></label>
+      </div>
+      <div class="form-row">
+        <label for="settingsQuantize">Default quantize grid</label>
+        <select id="settingsQuantize">
+          <option value="1">1 beat</option><option value="0.5">1/2 beat</option><option value="0.25">1/4 beat</option><option value="0">Off (free timing)</option>
+        </select>
+      </div>
+      <div class="form-row">
+        <label for="settingsServerUrl">Local server URL</label>
+        <input id="settingsServerUrl" type="url" inputmode="url" autocomplete="off" placeholder="https://pocket-remix.tailnet.ts.net">
+      </div>
+      <div class="form-row">
+        <label for="settingsSplitMode">Automatic stem separation</label>
+        <select id="settingsSplitMode">
+          <option value="instant">Instant split on-device</option>
+          <option value="server">Neural split via local server</option>
+        </select>
+      </div>
+      <div class="settings-info" id="settingsDiagnostics"></div>
+      <div class="button-row">
+        <button id="btnSettingsSave" class="primary-btn" value="save" type="submit">Save Settings</button>
+        <button id="btnClearOffline" class="secondary-btn" value="cancel" type="button">Clear Offline Library</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Pad edit dialog -->
+  <dialog id="padEditDialog" class="sheet">
+    <form method="dialog" class="sheet-card" id="padEditForm">
+      <div class="sheet-head"><div><p class="eyebrow">CUSTOMIZE PAD</p><h2 id="padEditHeading">Edit Pad</h2></div><button class="icon-btn" value="cancel" aria-label="Close pad editor" type="submit">×</button></div>
+      <div class="form-row">
+        <label for="padLabelInput">Pad label</label>
+        <input id="padLabelInput" type="text" maxlength="14" autocomplete="off" placeholder="Pad name">
+      </div>
+      <div class="form-row">
+        <label for="padActionSelect">Assigned action</label>
+        <select id="padActionSelect"></select>
+      </div>
+      <p class="fineprint" id="padEditHelp">Changes apply immediately and are saved on this device.</p>
+      <div class="button-row">
+        <button id="btnPadEditSave" class="primary-btn" value="save" type="submit">Save Pad</button>
+        <button class="secondary-btn" value="cancel" type="submit">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</div>
+<script type="module" src="./js/app.js"></script>
+</body>
+</html>

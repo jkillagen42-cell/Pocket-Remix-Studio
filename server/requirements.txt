@@ -1,0 +1,7 @@
+# Pocket Remix Studio local server — Python dependencies
+# Install PyTorch with CUDA first (see install_windows.ps1 / install_linux.sh),
+# then install these packages:
+fastapi>=0.115
+uvicorn[standard]>=0.32
+python-multipart>=0.0.12
+demucs>=4.0.1

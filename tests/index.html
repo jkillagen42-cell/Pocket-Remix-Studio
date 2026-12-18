@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Pocket Remix Studio — Tests</title>
+  <style>
+    :root { color-scheme: dark; --bg:#07090d; --panel:#111824; --line:rgba(255,255,255,.12); --text:#f4f7fb; --muted:#9aa7bb; --ok:#42df93; --bad:#ff4b5c; --amber:#ffb020; --cyan:#39d5f2; }
+    * { box-sizing: border-box; }
+    body { margin:0; min-height:100vh; padding:24px 14px 40px; background:radial-gradient(800px 400px at 10% 0%, rgba(255,77,141,.15), transparent 60%), radial-gradient(700px 400px at 95% 10%, rgba(77,139,255,.15), transparent 60%), var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",system-ui,sans-serif; }
+    main { max-width:720px; margin:0 auto; }
+    .eyebrow { margin:0 0 4px; color:var(--muted); font-size:11px; font-weight:800; letter-spacing:.16em; text-transform:uppercase; }
+    h1 { margin:0 0 8px; font-size:30px; letter-spacing:-.04em; }
+    p { color:var(--muted); line-height:1.5; }
+    .row { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:14px 0 18px; }
+    button, a.btn { border:1px solid var(--line); border-radius:12px; min-height:44px; padding:0 16px; background:linear-gradient(135deg,#ff4d8d,#ffb020); color:#18070c; font:inherit; font-weight:850; text-decoration:none; display:inline-flex; align-items:center; justify-content:center; }
+    a.btn.ghost { background:rgba(255,255,255,.06); color:var(--text); }
+    button:disabled { opacity:.45; }
+    .summary { padding:12px 14px; border:1px solid var(--line); border-radius:14px; background:rgba(17,24,36,.85); color:var(--text); font-weight:750; margin-bottom:12px; }
+    .summary.pass { border-color:rgba(66,223,147,.45); color:#c9ffe3; }
+    .summary.fail { border-color:rgba(255,75,92,.5); color:#ffd1d6; }
+    ol#results { list-style:none; padding:0; margin:0; display:flex; flex-direction:column; gap:8px; }
+    li.test { padding:11px 12px; border:1px solid var(--line); border-radius:13px; background:rgba(17,24,36,.8); }
+    li.test .top { display:flex; align-items:flex-start; gap:8px; }
+    .mark { flex:0 0 auto; min-width:44px; height:22px; border-radius:7px; display:inline-flex; align-items:center; justify-content:center; font-size:10px; font-weight:900; letter-spacing:.06em; }
+    .mark.pass { color:#06170d; background:var(--ok); }
+    .mark.fail { color:#1b0507; background:var(--bad); }
+    .mark.run { color:#111; background:var(--amber); }
+    .name { font-weight:800; font-size:14px; line-height:1.4; }
+    .detail { margin:5px 0 0 52px; color:var(--muted); font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere; }
+    code { font-family:ui-monospace,Menlo,monospace; }
+  </style>
+</head>
+<body>
+<main>
+  <p class="eyebrow">ENGINEERING CHECKS</p>
+  <h1>Browser tests</h1>
+  <p>These run locally with OfflineAudioContext and Web Audio; no network, audio files or accounts are needed. They verify the DSP/rack paths that work even while the preview page is backgrounded.</p>
+  <div class="row">
+    <button id="run" type="button">Run tests again</button>
+    <a class="btn ghost" href="../index.html">Back to studio</a>
+  </div>
+  <div id="summary" class="summary">Waiting to start…</div>
+  <ol id="results"></ol>
+  <p style="margin-top:18px">Manual iPhone checks, measured results and server checks are documented in <a href="../docs/TESTING.md" style="color:var(--cyan)">docs/TESTING.md</a>.</p>
+</main>
+<script type="module">
+  // The preview host serves this directory without a trailing slash (/tests),
+  // while some static hosts redirect to /tests/. Pick the module URL accordingly.
+  const scriptUrl = location.pathname.endsWith('/tests') ? './tests/run-tests.js' : './run-tests.js';
+  import(scriptUrl).catch((err) => {
+    const s = document.getElementById('summary');
+    s.className = 'summary fail';
+    s.textContent = `Test module failed to load: ${err?.message || err}`;
+  });
+</script>
+</body>
+</html>
