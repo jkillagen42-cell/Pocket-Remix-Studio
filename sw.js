@@ -1,5 +1,5 @@
 /* Pocket Remix Studio service worker: app-shell cache for offline use. */
-const CACHE = 'pocket-remix-v2';
+const CACHE = 'pocket-remix-v3';
 const APP_SHELL = [
   './',
   './index.html',
@@ -16,6 +16,10 @@ const APP_SHELL = [
   './js/library.js',
   './js/spotify.js',
   './js/server-client.js',
+  './js/midi-profiles.js',
+  './js/midi-sampler.js',
+  './js/midi-engine.js',
+  './js/desktop-bridge.js',
   './js/ui-utils.js',
   './icons/icon-192.png',
   './icons/icon-512.png',

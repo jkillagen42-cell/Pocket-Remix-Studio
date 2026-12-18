@@ -5,3 +5,13 @@ server/Music/
 server/__pycache__/
 *.pyc
 .DS_Store
+
+# Node / desktop build output
+node_modules/
+release/
+desktop/build/
+test-results/
+playwright-report/
+.pytest_cache/
+__pycache__/
+

@@ -1,14 +1,20 @@
 # One-time Windows setup for Pocket Remix Studio's optional local Demucs server.
 # Run from PowerShell in this folder:
 #   powershell -ExecutionPolicy Bypass -File .\install_windows.ps1
+# The desktop app runs this script with -NoPause so no terminal input is needed.
 # Requires Python 3.10–3.12 (64-bit) and a current NVIDIA driver.
+param([switch]$NoPause)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
+
+function Pause-IfNeeded {
+  if (-not $NoPause) { Read-Host 'Press Enter to close' }
+}
 
 $launcher = Get-Command py -ErrorAction SilentlyContinue
 if (-not $launcher) {
   Write-Host 'The Python launcher "py" was not found. Install Python 3.11 64-bit from python.org and enable "Add python.exe to PATH".' -ForegroundColor Red
-  Read-Host 'Press Enter to close'
+  Pause-IfNeeded
   exit 1
 }
 
@@ -18,7 +24,7 @@ if (-not (Test-Path '.venv\Scripts\python.exe')) {
   if ($LASTEXITCODE -ne 0) { & py -3 -m venv .venv }
   if ($LASTEXITCODE -ne 0) {
     Write-Host 'Could not create the virtual environment. Install Python 3.10, 3.11 or 3.12.' -ForegroundColor Red
-    Read-Host 'Press Enter to close'
+    Pause-IfNeeded
     exit 1
   }
 }
@@ -41,7 +47,7 @@ Write-Host 'Installing Demucs + FastAPI...'
 & $python -m pip install -r requirements.txt
 if ($LASTEXITCODE -ne 0) {
   Write-Host 'Dependency installation failed. Check the messages above.' -ForegroundColor Red
-  Read-Host 'Press Enter to close'
+  Pause-IfNeeded
   exit 1
 }
 
@@ -49,4 +55,4 @@ Write-Host ''
 Write-Host 'Done. Next:' -ForegroundColor Green
 Write-Host '  1. Install FFmpeg (recommended): winget install Gyan.FFmpeg'
 Write-Host '  2. Run: powershell -ExecutionPolicy Bypass -File .\run_windows.ps1'
-Read-Host 'Press Enter to close'
+Pause-IfNeeded

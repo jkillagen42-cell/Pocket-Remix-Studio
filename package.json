@@ -1,0 +1,113 @@
+{
+  "name": "pocket-remix-studio",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Pocket Remix Studio — four-stem remixing workstation for iPhone PWA, Windows and Linux desktop, with Nektar Impact LX25+ MIDI support.",
+  "main": "desktop/main.js",
+  "author": "Pocket Remix Studio",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "electron .",
+    "test:midi": "node --test tests/node/",
+    "test:e2e": "node tests/e2e/run-e2e.mjs",
+    "make:ico": "node desktop/make-ico.mjs",
+    "dist:win": "node desktop/make-ico.mjs && electron-builder --win nsis portable --x64",
+    "dist:linux": "node desktop/make-ico.mjs && electron-builder --linux AppImage deb --x64"
+  },
+  "devDependencies": {
+    "electron": "31.7.7",
+    "electron-builder": "25.1.8",
+    "playwright": "1.49.1",
+    "png-to-ico": "2.1.8"
+  },
+  "build": {
+    "appId": "com.pocketremix.studio",
+    "productName": "Pocket Remix Studio",
+    "copyright": "Pocket Remix Studio",
+    "directories": {
+      "output": "release",
+      "buildResources": "desktop/build"
+    },
+    "files": [
+      "index.html",
+      "manifest.webmanifest",
+      "sw.js",
+      "css/**/*",
+      "js/**/*",
+      "icons/**/*",
+      "desktop/main.js",
+      "desktop/preload.js",
+      "package.json",
+      "!desktop/build/**/*",
+      "!desktop/make-ico.mjs"
+    ],
+    "extraResources": [
+      {
+        "from": "server",
+        "to": "server",
+        "filter": [
+          "**/*",
+          "!data/**",
+          "!.venv/**",
+          "!__pycache__/**",
+          "!*.pyc",
+          "!*.log"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "desktop/build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Pocket Remix Studio",
+      "artifactName": "Pocket-Remix-Studio-Setup-${version}-${arch}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Pocket-Remix-Studio-Portable-${version}-${arch}.${ext}"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": ["x64"]
+        },
+        {
+          "target": "deb",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "desktop/build/icon.png",
+      "category": "AudioVideo;Audio;",
+      "synopsis": "Four-stem remix studio with MIDI control",
+      "description": "A local-first four-stem remixing workstation with an Nektar Impact LX25+ MIDI profile, virtual controller, performance profiles, MIDI Learn, loop/cue pads, chromatic sampler, live recording, WAV export and an optional local Demucs server.",
+      "maintainer": "Pocket Remix Studio <noreply@pocketremix.local>",
+      "artifactName": "Pocket-Remix-Studio-${version}-${arch}.${ext}",
+      "desktop": {
+        "entry": {
+          "Name": "Pocket Remix Studio",
+          "Comment": "Four-stem remix studio with MIDI control",
+          "Categories": "AudioVideo;Audio;",
+          "StartupWMClass": "pocket-remix-studio"
+        }
+      }
+    }
+  }
+}

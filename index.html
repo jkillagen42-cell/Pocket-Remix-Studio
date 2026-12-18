@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
   <title>Pocket Remix Studio</title>
-  <meta name="description" content="A touch-first stem remixing studio for iPhone. Separate vocals, drums, bass and other, loop, apply FX and record live remixes.">
+  <meta name="description" content="Pocket Remix Studio — a touch-first four-stem remixing studio for iPhone, Windows and Linux, with Nektar Impact LX25+ MIDI support, desktop packaging and optional local neural stems.">
   <meta name="theme-color" content="#07090d">
   <meta name="color-scheme" content="dark">
   <meta name="mobile-web-app-capable" content="yes">
@@ -117,6 +117,7 @@
               <div><p class="eyebrow">MIXING CONSOLE</p><h2>Stem Mixer</h2></div>
               <div class="mixer-actions">
                 <button id="btnUndo" class="mini-btn" type="button" disabled>Undo</button>
+                <button id="btnRedo" class="mini-btn" type="button" disabled>Redo</button>
                 <button id="btnReset" class="mini-btn" type="button">Reset</button>
               </div>
             </div>
@@ -244,7 +245,7 @@
 
         <section class="panel">
           <h2>Local preprocessing server</h2>
-          <p class="body-copy">Optional, free and open source. Runs Meta's Demucs (MIT) on your Windows or Linux PC with an RTX 3060 Ti / RTX 2070, keeps audio on your network and caches finished stems so reloading is instant.</p>
+          <p class="body-copy">Optional, free and open source. Runs Meta's Demucs (MIT) on your Windows or Linux PC with an RTX 3060 Ti / RTX 2070, keeps audio on your network and caches finished stems so reloading is instant. In the desktop app, open the MIDI tab → Desktop &amp; audio to install and start the server with one click.</p>
           <div class="form-row inline-form">
             <label for="serverUrlInput">Server URL</label>
             <div class="input-with-btn"><input id="serverUrlInput" type="url" inputmode="url" autocomplete="off" placeholder="https://pocket-remix.tailnet.ts.net"><button id="btnServerSave" class="secondary-btn" type="button">Save &amp; Test</button></div>
@@ -377,6 +378,161 @@
           <div id="recordingResult" class="recording-result"><p class="empty-note">No take yet. Record a performance or export a WAV.</p></div>
         </section>
       </div>
+
+      <section class="panel">
+        <div class="panel-title-row">
+          <div><p class="eyebrow">PORTABLE BACKUP</p><h2>Project file</h2></div>
+          <span class="status-pill" id="projectPill">.prs.json</span>
+        </div>
+        <p class="body-copy">Export the current remix, saved sessions, preferences and MIDI profiles/settings into one portable <code>.prs.json</code> file. Audio is <strong>not</strong> embedded: after importing on another device, load or re-import the track and the saved track reference is used when available.</p>
+        <div class="button-row">
+          <button id="btnProjectExport" class="primary-btn" type="button">Export Project</button>
+          <button id="btnProjectImport" class="secondary-btn" type="button">Import Project</button>
+          <input id="projectFileInput" type="file" accept=".json,.prs.json,application/json" hidden>
+        </div>
+        <p class="fineprint" id="projectNote">Import restores MIDI mappings and preferences immediately. Mixer, loop, cues and pad settings apply to the current track; the demo track can be reloaded automatically.</p>
+      </section>
+    </section>
+
+    <!-- ============================= MIDI ============================= -->
+    <section id="view-midi" class="view" aria-label="MIDI control">
+      <div class="view-head">
+        <div><p class="eyebrow">HARDWARE &amp; DESKTOP</p><h1>MIDI Control</h1></div>
+        <span class="status-pill" id="midiPill">MIDI off</span>
+      </div>
+
+      <div class="notice">
+        <strong>Nektar Impact LX25+ ready.</strong> The desktop app enables Web MIDI for you. Any USB MIDI controller also works; mappings, performance profiles and Learn settings auto-save on this device.
+      </div>
+
+      <div class="two-col">
+        <section class="panel">
+          <div class="panel-title-row"><div><p class="eyebrow">CONNECTION</p><h2>Controller</h2></div><span class="mini-count" id="midiActivityCount">0 messages</span></div>
+          <p class="body-copy" id="midiStatusDetail">Tap Enable MIDI and allow MIDI access. Web MIDI works in Chrome/Edge, supported Safari versions and the desktop app.</p>
+          <div class="form-row">
+            <label for="midiInputSelect">MIDI input</label>
+            <div class="input-with-btn"><select id="midiInputSelect" aria-label="MIDI input"></select><button id="btnMidiRefresh" class="mini-btn" type="button">Refresh</button></div>
+          </div>
+          <div class="form-row">
+            <label for="midiChannelSelect">Listen to MIDI channel</label>
+            <select id="midiChannelSelect" aria-label="MIDI channel filter">
+              <option value="omni">Omni (all channels)</option>
+            </select>
+          </div>
+          <div class="midi-toggles">
+            <label class="switch-row"><span><strong>Auto-connect</strong><small>Pick the LX25+ or first connected input automatically.</small></span><input id="midiAutoConnect" type="checkbox" checked></label>
+            <label class="switch-row"><span><strong>Input monitor</strong><small>Record incoming and simulated messages in the monitor.</small></span><input id="midiInputMonitor" type="checkbox" checked></label>
+          </div>
+          <div class="button-row">
+            <button id="btnMidiEnable" class="primary-btn" type="button">Enable MIDI</button>
+            <button id="btnMidiPanic" class="secondary-btn" type="button">Panic</button>
+          </div>
+          <p class="fineprint" id="midiLastActivity">No MIDI messages yet.</p>
+        </section>
+
+        <section class="panel">
+          <div class="panel-title-row"><div><p class="eyebrow">PERFORMANCE PROFILES</p><h2>Profiles &amp; preset</h2></div></div>
+          <div class="form-row">
+            <label for="midiProfileSelect">Active profile</label>
+            <select id="midiProfileSelect" aria-label="Active MIDI profile"></select>
+          </div>
+          <div class="form-row">
+            <label for="midiHardwarePreset">LX25+ hardware preset</label>
+            <select id="midiHardwarePreset" aria-label="LX25+ hardware preset">
+              <option value="auto">Auto-detect LX25+ preset</option>
+            </select>
+          </div>
+          <div class="button-row">
+            <button id="btnMidiProfileNew" class="mini-btn" type="button">New Profile</button>
+            <button id="btnMidiProfileDelete" class="mini-btn ghost" type="button">Delete Profile</button>
+            <button id="btnMidiResetMappings" class="mini-btn ghost" type="button">Reset Mappings</button>
+            <button id="btnMidiExportConfig" class="mini-btn" type="button">Export MIDI Config</button>
+          </div>
+          <p class="fineprint" id="midiProfileDetail"></p>
+          <p class="fineprint">Built-in profiles: LX25+ Studio, LX25+ Live Remix, LX25+ Sampler and Universal MIDI. Program Change 0–N switches profile when enabled. Custom profiles and edits auto-save.</p>
+          <div class="midi-learn-banner" id="midiLearnBanner">MIDI Learn idle. Tap Learn on any mapping row, then move a control.</div>
+        </section>
+      </div>
+
+      <section class="panel midi-surface-panel">
+        <div class="panel-title-row">
+          <div><p class="eyebrow">VIRTUAL IMPACT LX25+</p><h2 id="midiVirtualProfileName">LX25+ Studio</h2></div>
+          <span class="status-pill" id="midiVirtualPill">Virtual surface</span>
+        </div>
+        <p class="fineprint">No hardware attached? Every pad, knob, fader, key, wheel and transport button here runs through the same simulated MIDI path as a controller, including Learn, profiles and actions. Hardware and virtual controls can be used together.</p>
+        <div class="midi-virtual-grid">
+          <div class="midi-surface-block">
+            <div class="midi-block-head"><span>TRANSPORT</span><span class="mini-count">6 buttons</span></div>
+            <div id="midiVirtualTransport" class="midi-transport-row"></div>
+          </div>
+          <div class="midi-surface-block">
+            <div class="midi-block-head"><span>PADS · PAD MAP 1</span><span class="mini-count">Notes 36–43</span></div>
+            <div id="midiVirtualPads" class="midi-pad-grid"></div>
+          </div>
+          <div class="midi-surface-block">
+            <div class="midi-block-head"><span>KEYBOARD · CHROMATIC SAMPLER</span><span class="mini-count" id="midiVirtualZoneLabel">C3–C5</span></div>
+            <div id="midiVirtualKeys" class="midi-keys" aria-label="Virtual 25-note keyboard"></div>
+          </div>
+          <div class="midi-surface-block">
+            <div class="midi-block-head"><span>KNOBS · 8 ROTARIES</span><span class="mini-count">CC 0–127</span></div>
+            <div id="midiVirtualKnobs" class="midi-knob-grid"></div>
+          </div>
+          <div class="midi-surface-block">
+            <div class="midi-block-head"><span>FADER, WHEELS &amp; FOOTSWITCH</span><span class="mini-count">Master / bend / mod</span></div>
+            <div class="midi-fader-row">
+              <label class="midi-range-control"><span>Fader</span><input id="midiVirtualFader" type="range" min="0" max="127" step="1" value="108" aria-label="Virtual master fader"></label>
+              <label class="midi-range-control"><span>Pitch bend <output id="midiVirtualBendOut">0</output></span><input id="midiVirtualBend" type="range" min="-100" max="100" step="1" value="0" aria-label="Virtual pitch bend"></label>
+              <label class="midi-range-control"><span>Mod wheel <output id="midiVirtualModOut">0</output></span><input id="midiVirtualMod" type="range" min="0" max="127" step="1" value="0" aria-label="Virtual modulation wheel"></label>
+              <button id="midiVirtualFootswitch" class="midi-footswitch" type="button">Footswitch</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="two-col midi-lower-grid">
+        <section class="panel">
+          <div class="panel-title-row"><div><p class="eyebrow">ALL CONTROLS CUSTOMIZABLE</p><h2>Mapping editor</h2></div><span class="status-pill" id="midiMappedPill">0 learned</span></div>
+          <p class="fineprint">Pick an action for any pad, knob, fader, transport button, wheel, footswitch or the keyboard. Tap Learn and move the physical control. Learn overrides win over defaults; Clear restores the default. Keyboard Learn sets the 25-note zone base.</p>
+          <div id="midiMappings" class="midi-mappings"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-title-row"><div><p class="eyebrow">DIAGNOSTICS</p><h2>Input monitor</h2></div><button id="btnMidiMonitorClear" class="mini-btn ghost" type="button">Clear</button></div>
+          <p class="fineprint" id="midiMonitorNote">Incoming and simulated messages appear here with the mapped control and action. Press Panic (or send CC 120/123) to release any stuck notes.</p>
+          <div id="midiMonitorList" class="midi-monitor" aria-live="off"><p class="empty-note">No MIDI messages yet.</p></div>
+        </section>
+      </div>
+
+      <section class="panel desktop-panel">
+        <div class="panel-title-row"><div><p class="eyebrow">WINDOWS &amp; LINUX APP</p><h2>Desktop &amp; audio</h2></div><span class="status-pill" id="desktopServerPill">Browser mode</span></div>
+        <p class="body-copy" id="desktopInfoLine">Checking desktop features…</p>
+        <p class="fineprint" id="desktopServerDetail">The optional neural server is fully managed in the desktop app; Python and FFmpeg remain separate prerequisites. Desktop audio follows the OS default output — route it through Voicemeeter on Windows or PipeWire/PulseAudio/ALSA on Linux.</p>
+        <div class="button-row">
+          <button id="btnDesktopInstallServer" class="mini-btn" type="button">Install Server Prerequisites</button>
+          <button id="btnDesktopStartServer" class="mini-btn" type="button">Start Local Server</button>
+          <button id="btnDesktopStopServer" class="mini-btn ghost" type="button">Stop Server</button>
+          <button id="btnDesktopOpenFolder" class="mini-btn ghost" type="button">Open Server Folder</button>
+          <button id="btnDesktopAudioSettings" class="secondary-btn" type="button">Open Sound Settings</button>
+          <button id="btnDesktopFullscreen" class="mini-btn" type="button">Fullscreen</button>
+          <button id="btnDesktopOutputsRefresh" class="mini-btn" type="button">Refresh Outputs</button>
+        </div>
+        <h3 class="subhead">Detected audio outputs</h3>
+        <div id="desktopAudioOutputs" class="list-stack compact"><p class="empty-note">Output labels appear after audio permission is granted.</p></div>
+        <h3 class="subhead">Local server log</h3>
+        <pre id="desktopServerLog" class="desktop-log" aria-live="off">Desktop server output will appear here.</pre>
+      </section>
+
+      <section class="panel midi-help-panel">
+        <details>
+          <summary>Default Nektar Impact LX25+ mapping &amp; physical setup</summary>
+          <div class="notes-grid">
+            <div><h3>Pads (Pad Map 1, notes 36–43)</h3><p>Pads 1–4 toggle Vocal, Drum, Bass and Other stems. Pads 5–6 trigger captured samples 1–2. Pads 7–8 toggle 4-beat and 8-beat loops. Select Pad Map 1 on the LX25+ (its factory default); pads are velocity-sensitive.</p></div>
+            <div><h3>Knobs &amp; fader</h3><p>Knobs 1–4 set stem volumes, Knob 5 low-pass, Knob 6 high-pass, Knob 7 rack intensity macro, Knob 8 loop length. The fader is master volume. CC numbers depend on the LX25+ preset: Preset 1 (GM Instrument) uses CC 74, 71, 5, 84, 78, 76, 77, 10 and fader CC 7; Preset 4 (Learn Friendly 1) uses CC 89, 90, 96, 97, 116–119 and fader CC 3; Preset 5 uses CC 80–87 and fader CC 3. Auto-detect recognises these; otherwise pick the preset or use Learn.</p></div>
+            <div><h3>Keys, wheels, footswitch</h3><p>The 25 keys play the chromatic sampler (first captured sample, otherwise a built-in synth). Pitch bend shifts active keys ±2 semitones. The mod wheel is assignable (default: FX modulation). A footswitch on CC 64 toggles Play/Pause by default. Keys 1–8 play notes 48–72 by default; Learn can move the zone.</p></div>
+            <div><h3>Transport &amp; caveat</h3><p>Transport buttons are Learnable. The LX25+ manual makes them programmable but does not print one universal CC set; the default tries CC 102–107 (Loop, Rewind, Forward, Stop, Play, Record) on any channel, as used by community Ardour maps. If your unit sends different CCs, use Learn on each transport row. No physical LX25+ was available for this build, so hardware behaviour is unverified.</p></div>
+          </div>
+        </details>
+      </section>
     </section>
 
     <!-- ============================= GUIDE ============================= -->
@@ -429,6 +585,7 @@
 
   <nav class="tabbar" aria-label="Primary">
     <button class="tab-btn active" data-view="remix" type="button"><span class="tab-glyph glyph-remix" aria-hidden="true"></span><span>Remix</span></button>
+    <button class="tab-btn" data-view="midi" type="button"><span class="tab-glyph glyph-midi" aria-hidden="true"></span><span>MIDI</span></button>
     <button class="tab-btn" data-view="library" type="button"><span class="tab-glyph glyph-library" aria-hidden="true"></span><span>Music</span></button>
     <button class="tab-btn" data-view="spotify" type="button"><span class="tab-glyph glyph-spotify" aria-hidden="true"></span><span>Spotify</span></button>
     <button class="tab-btn" data-view="sessions" type="button"><span class="tab-glyph glyph-sessions" aria-hidden="true"></span><span>Sessions</span></button>

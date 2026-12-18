@@ -14,6 +14,17 @@ import {
   downloadStemArrayBuffer
 } from './server-client.js';
 import { SpotifyController } from './spotify.js';
+import { MidiController } from './midi-engine.js';
+import { MidiSampler } from './midi-sampler.js';
+import {
+  LOGICAL_CONTROLS, LOGICAL_BY_ID, MIDI_ACTIONS, CONTROL_GROUPS, HARDWARE_PRESETS,
+  actionOptionsHtml, displaySourceForLogical, midiChannelLabel, normalizeKeyboardZone
+} from './midi-profiles.js';
+import {
+  getDesktopInfo, isDesktop, desktopServerStatus, desktopStartServer, desktopStopServer,
+  desktopInstallServer, desktopOpenServerFolder, desktopOpenAudioSettings, desktopToggleFullscreen,
+  desktopOnServerLog, desktopOnServerStatus, desktopOnSetupOutput, listAudioOutputs
+} from './desktop-bridge.js';
 import {
   $, $$, clamp, fmtTime, fmtBytes, uid, toast, downloadBlob,
   hashBytes, hashBlob, chooseAudioMime, fileExtForMime, deepClone
@@ -44,6 +55,17 @@ const dom = {};
 const engine = new AudioEngine();
 let spotify = null; // created after function declarations are hoisted
 let historyStack = [];
+let redoStack = [];
+let midi = null;
+let midiSampler = null;
+let midiSnapshot = null;
+let midiSync = { mapping: '', monitor: '', virtual: '', lastNotified: 0 };
+let historyGesture = { key: '', time: 0 };
+let desktopLogLines = [];
+let desktopInfo = null;
+let pendingProject = null;
+let desktopListenersBound = false;
+let desktopStatus = null;
 let savedFxPresets = [];
 let sessions = [];
 let meterPeaks = { vocals: 0, drums: 0, bass: 0, other: 0, master: 0 };
@@ -231,6 +253,7 @@ const state = {
   padConfigs: defaultPadConfigs(),
   padEditMode: false,
   padEditContext: null,
+  midiLoopBeats: 4,
   fxPresetId: '',
   aiQueue: [],
   serverHealth: null,
@@ -286,8 +309,8 @@ function mixerSnapshot() {
 }
 
 function updateUndoButton() {
-  if (!dom.btnUndo) return;
-  dom.btnUndo.disabled = historyStack.length === 0;
+  if (dom.btnUndo) dom.btnUndo.disabled = historyStack.length === 0;
+  if (dom.btnRedo) dom.btnRedo.disabled = redoStack.length === 0;
 }
 
 function pushHistory() {
@@ -297,7 +320,19 @@ function pushHistory() {
   if (historyStack.length && historyStack[historyStack.length - 1].serialized === serialized) return;
   historyStack.push({ snap, serialized });
   if (historyStack.length > 40) historyStack.shift();
+  redoStack = [];
   updateUndoButton();
+}
+
+/** Group a continuous hardware gesture (knob/fader turn) into one undo step. */
+function pushHistoryGesture(key, holdMs = 450) {
+  const now = Date.now();
+  if (historyGesture.key === key && now - historyGesture.time < holdMs) {
+    historyGesture.time = now;
+    return;
+  }
+  historyGesture = { key, time: now };
+  pushHistory();
 }
 
 function applyMixerToEngine() {
@@ -553,9 +588,25 @@ function applySnapshot(snap, opts = {}) {
 function undoMixer() {
   if (!historyStack.length) return;
   const entry = historyStack.pop();
+  const current = mixerSnapshot();
+  redoStack.push({ snap: current, serialized: JSON.stringify(current) });
+  if (redoStack.length > 40) redoStack.shift();
+  historyGesture = { key: '', time: 0 };
   applySnapshot(entry.snap);
   updateUndoButton();
   toast('Undid last mixer change');
+}
+
+function redoMixer() {
+  if (!redoStack.length) return;
+  const entry = redoStack.pop();
+  const current = mixerSnapshot();
+  historyStack.push({ snap: current, serialized: JSON.stringify(current) });
+  if (historyStack.length > 40) historyStack.shift();
+  historyGesture = { key: '', time: 0 };
+  applySnapshot(entry.snap);
+  updateUndoButton();
+  toast('Redid mixer change');
 }
 
 function resetMixer() {
@@ -1973,7 +2024,10 @@ async function activateLoadedStems(stems, grid, trackInfo) {
   state.padEditMode = false;
   state.padEditContext = null;
   historyStack = [];
+  redoStack = [];
+  historyGesture = { key: '', time: 0 };
   updateUndoButton();
+  if (midiSampler) midiSampler.releaseAll();
   if (engine.initialized) {
     engine.setTempo(1);
     engine.setPitch(0);
@@ -2001,6 +2055,7 @@ async function activateLoadedStems(stems, grid, trackInfo) {
       refreshOfflineLibrary();
     } catch (_) { /* non-fatal */ }
   }
+  await maybeApplyPendingProject();
 }
 
 async function loadDemoTrack() {
@@ -2446,6 +2501,8 @@ async function applySessionState(session) {
   state.activeLoopPad = null; state.loopEditMode = false; state.loopIn = null; state.loopOut = null;
   state.sampleCaptureMode = false;
   historyStack = [];
+  redoStack = [];
+  historyGesture = { key: '', time: 0 };
   updateUndoButton();
   renderPads();
   renderFxGrid();
@@ -2460,6 +2517,225 @@ async function applySessionState(session) {
   }
   updateLoopUI();
   state.waveDirty = true;
+}
+
+/* ------------------------------------------------------------------ */
+/* Portable project files (.prs.json)                                  */
+/* ------------------------------------------------------------------ */
+function buildProjectFile() {
+  const tr = state.currentTrack;
+  const loop = engine.initialized && engine.loaded ? engine.getLoop() : null;
+  return {
+    format: 'prs-project',
+    version: 2,
+    app: 'Pocket Remix Studio',
+    exportedAt: new Date().toISOString(),
+    notes: 'Audio is not embedded. Track references are used when the audio is available on this device.',
+    track: tr ? {
+      name: tr.name || 'Untitled', origin: tr.origin || 'offline', sourceType: tr.sourceType || 'instant',
+      offlineId: tr.offlineId || null, serverPath: tr.serverPath || null,
+      hash: tr.hash || null, mime: tr.mime || '', size: tr.size || 0
+    } : null,
+    grid: {
+      bpm: engine.initialized ? engine.bpm : state.bpm,
+      beatOffset: engine.initialized ? engine.beatOffset : state.beatOffset
+    },
+    mix: mixerSnapshot(),
+    quantize: state.quantize,
+    loop: loop ? { start: loop.start, end: loop.end } : null,
+    cues: state.cues.map((c) => (Number.isFinite(c) ? c : null)),
+    pads: deepClone(state.padConfigs),
+    activeBank: state.activeBank,
+    activeTarget: state.activeTarget,
+    mode: state.mode,
+    prefs: {
+      mode: state.mode, quantize: state.quantize, splitMode: state.splitMode, serverUrl: state.serverUrl
+    },
+    midi: midi ? midi.exportConfig() : null,
+    sessions: deepClone(sessions)
+  };
+}
+
+function exportProjectFile() {
+  try {
+    const project = buildProjectFile();
+    const blob = new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' });
+    const slug = slugify(state.currentTrack?.name || 'pocket-remix') || 'pocket-remix';
+    const date = new Date().toISOString().slice(0, 10);
+    downloadBlob(blob, `pocket-remix-${slug}-${date}.prs.json`);
+    toast('Project exported as a portable .prs.json file', 'ok', 3200);
+  } catch (err) {
+    toast(`Could not export the project: ${err.message || err}`, 'error', 5000);
+  }
+}
+
+function persistPrefsFromProject() {
+  try {
+    localStorage.setItem(LS.mode, state.mode);
+    localStorage.setItem(LS.quantize, String(state.quantize));
+    localStorage.setItem(LS.splitMode, state.splitMode);
+    if (state.serverUrl) localStorage.setItem(LS.serverUrl, state.serverUrl);
+    else localStorage.removeItem(LS.serverUrl);
+  } catch (_) { /* ignore */ }
+}
+
+function applyPrefsFromProject(rawPrefs) {
+  const prefs = rawPrefs && typeof rawPrefs === 'object' ? rawPrefs : {};
+  if (prefs.mode === 'advanced' || prefs.mode === 'beginner') setMode(prefs.mode, { save: false });
+  const q = Number(prefs.quantize);
+  if (Number.isFinite(q)) state.quantize = clamp(q, 0, 8);
+  if (prefs.splitMode === 'server' || prefs.splitMode === 'instant') state.splitMode = prefs.splitMode;
+  let serverChanged = false;
+  if (typeof prefs.serverUrl === 'string') {
+    let url = '';
+    if (prefs.serverUrl.trim()) {
+      try { url = normalizeServerUrl(prefs.serverUrl); }
+      catch (_) { url = state.serverUrl; }
+    }
+    serverChanged = url !== state.serverUrl;
+    state.serverUrl = url;
+  }
+  persistPrefsFromProject();
+  if (dom.settingsSplitMode) dom.settingsSplitMode.value = state.splitMode;
+  if (dom.splitModeSelect) dom.splitModeSelect.value = state.splitMode;
+  if (dom.quantizeSelect) dom.quantizeSelect.value = String(state.quantize);
+  if (dom.settingsQuantize) dom.settingsQuantize.value = String(state.quantize);
+  if (dom.serverUrlInput) dom.serverUrlInput.value = state.serverUrl;
+  if (dom.settingsServerUrl) dom.settingsServerUrl.value = state.serverUrl;
+  if (engine.initialized) engine.setQuantize(state.quantize);
+  updateSplitModeHelp();
+  if (serverChanged) {
+    state.serverOk = false; state.serverHealth = null; state.serverLibrary = []; state.aiQueue = [];
+    renderAiQueue(); renderServerLibrary([], ''); updateServerUI();
+    if (state.serverUrl) testServer(false, { loadLibrary: true });
+  } else if (state.serverUrl && !state.serverOk) {
+    testServer(false, { loadLibrary: true });
+  }
+}
+
+async function applyProjectMixToCurrentTrack(project) {
+  if (!engine.loaded) throw new Error('No track is loaded.');
+  const grid = project.grid && typeof project.grid === 'object' ? project.grid : {};
+  const bpm = clamp(Number(grid.bpm) || engine.bpm || 100, 40, 240);
+  engine.setBeatGrid(bpm, Number(grid.beatOffset) || 0);
+  state.bpm = engine.bpm;
+  state.beatOffset = engine.beatOffset;
+  const q = Number(project.quantize);
+  state.quantize = Number.isFinite(q) ? clamp(q, 0, 8) : state.quantize;
+  engine.setQuantize(state.quantize);
+  state.padConfigs = normalizePadConfigsForState(project.pads);
+  savePadConfigs();
+  state.activeBank = BANKS.includes(project.activeBank) ? project.activeBank : 'loops';
+  state.activeTarget = TARGETS.includes(project.activeTarget) ? project.activeTarget : 'mix';
+  state.cues = Array(8).fill(null).map((_, i) => {
+    const v = project.cues?.[i];
+    return Number.isFinite(v) && v >= 0 && v <= engine.duration ? v : null;
+  });
+  state.samples = Array(8).fill(null);
+  state.sampleCaptureMode = false;
+  state.activeLoopPad = null;
+  state.loopEditMode = false;
+  state.loopIn = null;
+  state.loopOut = null;
+  applySnapshot(project.mix || mixerSnapshot(), { clearIso: true });
+  if (engine.getLoop()) engine.clearLoop();
+  const loop = project.loop;
+  if (loop && Number.isFinite(loop.start) && Number.isFinite(loop.end) &&
+      loop.start >= 0 && loop.end > loop.start + 0.05 && loop.end <= engine.duration + 0.05) {
+    await engine.activateLoopRegion(clamp(loop.start, 0, engine.duration), clamp(loop.end, 0, engine.duration), { playIfPaused: false });
+  }
+  historyStack = [];
+  redoStack = [];
+  historyGesture = { key: '', time: 0 };
+  updateUndoButton();
+  if (dom.quantizeSelect) dom.quantizeSelect.value = String(state.quantize);
+  if (dom.settingsQuantize) dom.settingsQuantize.value = String(state.quantize);
+  try { localStorage.setItem(LS.quantize, String(state.quantize)); } catch (_) { /* ignore */ }
+  renderPads();
+  renderFxGrid();
+  syncMixerControlsToState();
+  refreshTrackUI();
+  refreshBpmUI();
+  refreshTransportUI();
+  updateLoopUI();
+  state.waveDirty = true;
+}
+
+function projectNeedsAnotherTrack(project) {
+  const tr = project.track;
+  const cur = state.currentTrack;
+  if (!tr) return false;
+  if (tr.origin === 'demo') return cur?.origin !== 'demo';
+  if (!cur) return true;
+  if (cur.origin === 'demo') return true;
+  if (tr.offlineId && cur.offlineId) return tr.offlineId !== cur.offlineId;
+  if (tr.hash && cur.hash) return tr.hash !== cur.hash;
+  if (tr.serverPath && cur.serverPath) return tr.serverPath !== cur.serverPath;
+  return false;
+}
+
+async function maybeApplyPendingProject() {
+  if (!pendingProject || !state.launched || !engine.loaded) return false;
+  const project = pendingProject;
+  if (projectNeedsAnotherTrack(project)) return false;
+  pendingProject = null;
+  try {
+    await applyProjectMixToCurrentTrack(project);
+    toast('Imported project settings applied to the loaded track.', 'ok', 3800);
+    return true;
+  } catch (err) {
+    pendingProject = project;
+    toast(`Could not apply the imported project: ${err.message || err}`, 'error', 5200);
+    return false;
+  }
+}
+
+async function applyImportedProject(project) {
+  if (!project || project.format !== 'prs-project') throw new Error('Not a Pocket Remix Studio project file.');
+  if (Number(project.version) > 2) throw new Error('This project was created by a newer app version.');
+  if (project.midi && midi) {
+    if (!midi.importConfig(project.midi)) throw new Error('The MIDI section of this project could not be imported.');
+    renderMidiUI(midi.getSnapshot());
+  }
+  applyPrefsFromProject(project.prefs);
+  if (Array.isArray(project.sessions)) {
+    sessions = project.sessions
+      .filter((s) => s && s.id && s.name && s.track && s.mix)
+      .slice(0, 30);
+    persistSessions();
+    renderSessionList();
+  }
+  if (!state.launched || !engine.initialized) {
+    pendingProject = project;
+    toast('Project imported. Tap Launch Studio to apply it.', 'ok', 5200);
+    return;
+  }
+  const tr = project.track;
+  if (!engine.loaded && tr?.origin === 'demo') {
+    await loadDemoTrack();
+  }
+  if (!engine.loaded || projectNeedsAnotherTrack(project)) {
+    pendingProject = project;
+    const name = tr?.name || state.currentTrack?.name || 'the track';
+    toast(tr?.origin === 'demo'
+      ? 'Project imported. Load the demo track to apply its mix, cues and loop.'
+      : `Project imported. Load “${name}” to apply its mix, cues and loop.`, 'ok', 5200);
+    return;
+  }
+  await applyProjectMixToCurrentTrack(project);
+  toast('Project restored onto the loaded track. Audio is not embedded in .prs.json.', 'ok', 5000);
+}
+
+async function importProjectFile(file) {
+  if (!file) return;
+  let project;
+  try {
+    const text = await file.text();
+    project = JSON.parse(text);
+  } catch (err) {
+    throw new Error('That file is not valid JSON.');
+  }
+  await applyImportedProject(project);
 }
 
 async function loadSession(session) {
@@ -3056,7 +3332,7 @@ function saveSettingsFromDialog() {
 /* ------------------------------------------------------------------ */
 /* Mode + navigation                                                   */
 /* ------------------------------------------------------------------ */
-const VIEW_IDS = ['remix', 'library', 'spotify', 'sessions', 'guide'];
+const VIEW_IDS = ['remix', 'midi', 'library', 'spotify', 'sessions', 'guide'];
 function switchView(view) {
   if (!VIEW_IDS.includes(view)) return;
   state.activeView = view;
@@ -3070,6 +3346,10 @@ function switchView(view) {
   } else if (view === 'sessions') {
     renderSessionList();
     renderLatestTake();
+  } else if (view === 'midi') {
+    if (midi) renderMidiUI(midi.getSnapshot());
+    if (isDesktop()) refreshDesktopUI().catch(() => {});
+    refreshAudioOutputs().catch(() => {});
   } else if (view === 'spotify') {
     updateSpotifyTabs();
     if (spotify?.isAuthenticated()) {
@@ -3085,9 +3365,1196 @@ function switchView(view) {
 }
 
 /* ------------------------------------------------------------------ */
+/* MIDI engine + virtual LX25+ surface                                 */
+/* ------------------------------------------------------------------ */
+const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const MIDI_VIRTUAL_TRANSPORT = [
+  ['transportLoop', 'Loop'], ['transportRewind', 'Rewind'], ['transportForward', 'Forward'],
+  ['transportStop', 'Stop'], ['transportPlay', 'Play'], ['transportRecord', 'Rec']
+];
+const MIDI_VIRTUAL_PAD_COLORS = ['#ff4d8d', '#ffb020', '#4d8bff', '#2ee6b6', '#39d5f2', '#4d8bff', '#a07bff', '#ff7b54'];
+
+function midiNoteName(note) {
+  const n = clamp(Math.round(Number(note) || 0), 0, 127);
+  return `${NOTE_NAMES[n % 12]}${Math.floor(n / 12) - 1}`;
+}
+
+function midiVirtualChannel() {
+  const ch = midiSnapshot?.settings?.channel;
+  return ch === 'omni' || ch == null ? 1 : clamp(Math.round(Number(ch)) || 1, 1, 16);
+}
+
+function ensureMidiSampler() {
+  if (!midiSampler && engine.ctx && engine.samplerBus) {
+    midiSampler = new MidiSampler(engine.ctx, engine.samplerBus, {
+      getSample: () => state.samples.find(Boolean) || null
+    });
+    midiSampler.setGain(0.85);
+  }
+  return midiSampler;
+}
+
+function virtualLabelForAction(actionId) {
+  const meta = MIDI_ACTIONS[actionId];
+  if (!meta) return 'Unmapped';
+  const labels = {
+    'stem.toggleMute:vocals': 'Vocal mute', 'stem.toggleMute:drums': 'Drum mute',
+    'stem.toggleMute:bass': 'Bass mute', 'stem.toggleMute:other': 'Other mute',
+    'stem.volume:vocals': 'Vocal vol', 'stem.volume:drums': 'Drum vol',
+    'stem.volume:bass': 'Bass vol', 'stem.volume:other': 'Other vol',
+    'fx.lowpass': 'Low-pass', 'fx.highpass': 'High-pass', 'fx.intensity': 'FX intensity',
+    'loop.length': 'Loop length', 'fx.modulation': 'FX modulation', 'pitch.bend': 'Pitch bend',
+    'transport.togglePlay': 'Play/Pause', 'transport.stop': 'Stop', 'transport.restart': 'Restart',
+    'transport.toggleRecord': 'Record', 'transport.toggleLoop': 'Loop toggle',
+    'transport.seekBack': 'Rewind', 'transport.seekForward': 'Forward', 'transport.panic': 'Panic',
+    'sample.capture': 'Arm capture', 'synth.play': 'Sampler', 'synth.vibrato': 'Vibrato',
+    'profile.next': 'Next profile', 'profile.prev': 'Previous profile',
+    'transport.undo': 'Undo', 'transport.redo': 'Redo', 'transport.prevCue': 'Prev cue', 'transport.nextCue': 'Next cue'
+  };
+  if (labels[actionId]) return labels[actionId];
+  return meta.label
+    .replace(/^Toggle /, '').replace(/^Trigger /, '').replace(/^Capture 1 beat to /, 'Capture → ')
+    .replace(/^Loop /, '').replace(' (momentary)', '').replace(/ \(.*\)$/, '');
+}
+
+function buildMidiVirtualSurface() {
+  if (dom.midiChannelSelect && dom.midiChannelSelect.options.length <= 1) {
+    for (let c = 1; c <= 16; c++) {
+      const o = document.createElement('option');
+      o.value = String(c);
+      o.textContent = `Channel ${c}`;
+      dom.midiChannelSelect.appendChild(o);
+    }
+  }
+  if (dom.midiHardwarePreset) {
+    dom.midiHardwarePreset.innerHTML = HARDWARE_PRESETS
+      .map((p) => `<option value="${p.id}">${p.label}</option>`).join('');
+  }
+  if (dom.midiVirtualTransport && !dom.midiVirtualTransport.childElementCount) {
+    dom.midiVirtualTransport.innerHTML = '';
+    for (const [logical, label] of MIDI_VIRTUAL_TRANSPORT) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'midi-transport-btn';
+      btn.dataset.midiVirtual = logical;
+      btn.textContent = label;
+      dom.midiVirtualTransport.appendChild(btn);
+    }
+  }
+  if (dom.midiVirtualPads && !dom.midiVirtualPads.childElementCount) {
+    dom.midiVirtualPads.innerHTML = '';
+    for (let i = 1; i <= 8; i++) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'midi-pad';
+      btn.dataset.midiVirtual = `pad${i}`;
+      btn.style.setProperty('--pad-color', MIDI_VIRTUAL_PAD_COLORS[i - 1]);
+      btn.innerHTML = `<span class="midi-control-name">Pad ${i}</span><span class="midi-control-action" data-midi-action-label></span>`;
+      dom.midiVirtualPads.appendChild(btn);
+    }
+  }
+  if (dom.midiVirtualKnobs && !dom.midiVirtualKnobs.childElementCount) {
+    dom.midiVirtualKnobs.innerHTML = '';
+    for (let i = 1; i <= 8; i++) {
+      const wrap = document.createElement('label');
+      wrap.className = 'midi-knob';
+      wrap.innerHTML = `<strong><span>Knob ${i}</span><output>0</output></strong><input type="range" min="0" max="127" step="1" value="0" data-midi-knob="knob${i}" aria-label="Virtual knob ${i}"><span class="midi-control-action" data-midi-action-label></span>`;
+      dom.midiVirtualKnobs.appendChild(wrap);
+    }
+  }
+}
+
+function renderMidiStatus(snapshot) {
+  if (dom.midiPill) {
+    let text = 'MIDI off';
+    if (!snapshot.supported) text = 'Unsupported';
+    else if (snapshot.error) text = 'MIDI error';
+    else if (snapshot.connected) text = 'MIDI connected';
+    else if (snapshot.initialized) text = 'No input';
+    dom.midiPill.textContent = text;
+    dom.midiPill.className = `status-pill ${snapshot.connected ? 'on' : snapshot.initialized && snapshot.supported ? 'warn' : ''}`.trim();
+  }
+  if (dom.midiStatusDetail) {
+    let text;
+    if (!snapshot.supported) {
+      text = 'Web MIDI is not available in this browser. Use the desktop app or Chrome/Edge. The virtual surface below still works.';
+    } else if (snapshot.error) {
+      text = snapshot.error;
+    } else if (snapshot.connected) {
+      text = `Connected to ${snapshot.selectedInputName || 'MIDI input'} · channel filter ${midiChannelLabel(snapshot.settings.channel)}` +
+        `${snapshot.lx25Detected ? ' · Nektar Impact LX25+ detected' : ''}` +
+        `${snapshot.detectedPreset ? ` · hardware Preset ${snapshot.detectedPreset} detected` : ''}.`;
+    } else if (snapshot.initialized) {
+      text = snapshot.inputs.length
+        ? 'MIDI access granted. Choose an input or tap Refresh; Auto-connect picks the LX25+ or the first connected input. The virtual surface works too.'
+        : 'MIDI access granted, but no MIDI inputs are connected. Plug in the LX25+ and tap Refresh. The virtual surface works without hardware.';
+    } else {
+      text = 'Tap Enable MIDI and allow MIDI access. Web MIDI works in Chrome/Edge, supported Safari versions and the desktop app.';
+    }
+    dom.midiStatusDetail.textContent = text;
+  }
+  if (dom.midiActivityCount) dom.midiActivityCount.textContent = `${snapshot.messageCount} message${snapshot.messageCount === 1 ? '' : 's'}`;
+  if (dom.midiLastActivity) {
+    dom.midiLastActivity.textContent = snapshot.lastMessageAt
+      ? `Last MIDI activity ${new Date(snapshot.lastMessageAt).toLocaleTimeString([], { hour12: false })} · ${snapshot.activeNotes} active note${snapshot.activeNotes === 1 ? '' : 's'} · press Panic to release stuck notes.`
+      : 'No MIDI messages yet. Virtual controls and hardware both count here.';
+  }
+  if (dom.btnMidiEnable) {
+    dom.btnMidiEnable.disabled = snapshot.initialized || !snapshot.supported;
+    dom.btnMidiEnable.textContent = snapshot.initialized ? 'MIDI Enabled' : 'Enable MIDI';
+  }
+}
+
+function renderMidiInputs(snapshot) {
+  if (dom.midiAutoConnect) dom.midiAutoConnect.checked = Boolean(snapshot.settings.autoConnect);
+  if (dom.midiInputMonitor) dom.midiInputMonitor.checked = Boolean(snapshot.settings.inputMonitor);
+  if (dom.midiChannelSelect) dom.midiChannelSelect.value = String(snapshot.settings.channel);
+  if (!dom.midiInputSelect) return;
+  const sig = `${JSON.stringify(snapshot.inputs)}|${snapshot.selectedInputId}`;
+  if (sig === midiSync.inputs) return;
+  midiSync.inputs = sig;
+  const select = dom.midiInputSelect;
+  select.innerHTML = '';
+  const none = document.createElement('option');
+  none.value = '';
+  none.textContent = snapshot.inputs.length ? 'No input selected' : 'No MIDI inputs found';
+  select.appendChild(none);
+  for (const input of snapshot.inputs) {
+    const o = document.createElement('option');
+    o.value = input.id;
+    o.textContent = `${input.name}${input.manufacturer ? ` · ${input.manufacturer}` : ''}${input.isLx25 ? ' · LX25+' : ''}${input.state === 'connected' ? '' : ` · ${input.state}`}`;
+    select.appendChild(o);
+  }
+  select.value = snapshot.selectedInputId || '';
+}
+
+function renderMidiProfiles(snapshot) {
+  const profile = snapshot.profiles.find((p) => p.id === snapshot.activeProfileId) || snapshot.profiles[0];
+  if (dom.midiProfileSelect) {
+    const sig = `${JSON.stringify(snapshot.profiles.map((p) => [p.id, p.name, p.builtin]))}|${snapshot.activeProfileId}`;
+    if (sig !== midiSync.profileList) {
+      midiSync.profileList = sig;
+      dom.midiProfileSelect.innerHTML = '';
+      for (const p of snapshot.profiles) {
+        const o = document.createElement('option');
+        o.value = p.id;
+        o.textContent = `${p.name}${p.builtin ? '' : ' · custom'}`;
+        dom.midiProfileSelect.appendChild(o);
+      }
+    }
+    dom.midiProfileSelect.value = snapshot.activeProfileId;
+  }
+  if (dom.midiHardwarePreset && profile) dom.midiHardwarePreset.value = profile.controllerPreset;
+  if (dom.btnMidiProfileDelete) dom.btnMidiProfileDelete.disabled = !profile || profile.builtin || snapshot.profiles.length <= 1;
+  if (dom.midiProfileDetail && profile) {
+    const presetText = profile.controllerPreset === 'auto'
+      ? (snapshot.detectedPreset ? `auto → Preset ${snapshot.detectedPreset}` : 'auto-detect waiting for a knob or fader CC')
+      : `Preset ${profile.controllerPreset}`;
+    const zone = normalizeKeyboardZone(profile.keyboardZone);
+    dom.midiProfileDetail.textContent = `Profile “${profile.name}” · ${profile.kind === 'lx25' ? 'LX25+ mode' : 'Universal MIDI'} · ${presetText} · keyboard zone notes ${zone.low}–${zone.high} · Program Change switching ${profile.programChangeSwitch ? 'on' : 'off'}.`;
+  }
+  if (dom.midiLearnBanner) {
+    const learn = snapshot.learn;
+    dom.midiLearnBanner.classList.toggle('active', Boolean(learn));
+    if (learn) {
+      const meta = LOGICAL_BY_ID[learn.logical];
+      dom.midiLearnBanner.textContent = `Listening for ${meta?.label || learn.logical}… ${learn.logical === 'keyboard' ? 'press a key' : 'move a control'} on the LX25+ or virtual surface (12 s).`;
+    } else {
+      dom.midiLearnBanner.textContent = 'MIDI Learn idle. Tap Learn on any mapping row, then move a control.';
+    }
+  }
+}
+
+function renderMidiMappings(snapshot) {
+  if (!dom.midiMappings) return;
+  const profile = snapshot.profiles.find((p) => p.id === snapshot.activeProfileId) || snapshot.profiles[0];
+  if (!profile) return;
+  const sig = JSON.stringify({
+    id: profile.id, preset: profile.controllerPreset, detected: snapshot.detectedPreset,
+    actions: profile.logicalActions, overrides: profile.overrides, zone: profile.keyboardZone,
+    learn: snapshot.learn?.logical || null
+  });
+  if (sig !== midiSync.mapping) {
+    midiSync.mapping = sig;
+    dom.midiMappings.innerHTML = '';
+    for (const group of CONTROL_GROUPS) {
+      const controls = LOGICAL_CONTROLS.filter((c) => c.group === group);
+      if (!controls.length) continue;
+      const section = document.createElement('div');
+      section.className = 'midi-map-group';
+      const title = document.createElement('h3');
+      title.className = 'midi-map-group-title';
+      title.textContent = group;
+      section.appendChild(title);
+      for (const c of controls) {
+        const learned = Boolean(profile.overrides?.[c.id]);
+        const listening = snapshot.learn?.logical === c.id;
+        const action = profile.logicalActions[c.id] || c.defaultAction;
+        const source = displaySourceForLogical(profile, c.id, snapshot.detectedPreset);
+        const row = document.createElement('div');
+        row.className = `midi-map-row${learned ? ' learned' : ''}${listening ? ' learning' : ''}`;
+        row.dataset.midiRow = c.id;
+        row.innerHTML = `<div class="midi-map-main"><span class="midi-map-label">${c.label}${learned ? ' · learned' : ''}</span><span class="midi-map-source">${source}</span></div><div class="midi-map-controls"><select data-midi-action="${c.id}" aria-label="${c.label} action">${actionOptionsHtml(action)}</select><div class="midi-map-buttons"><button class="midi-map-btn learn${listening ? ' active' : ''}" type="button" data-midi-learn="${c.id}">${listening ? 'Listening… move a control' : 'Learn'}</button><button class="midi-map-btn" type="button" data-midi-clear="${c.id}"${learned ? '' : ' disabled'}>Clear</button></div></div>`;
+        section.appendChild(row);
+      }
+      dom.midiMappings.appendChild(section);
+    }
+  }
+  const learnedCount = Object.keys(profile.overrides || {}).length +
+    (profile.keyboardZone && profile.keyboardZone.low !== 48 ? 1 : 0);
+  if (dom.midiMappedPill) dom.midiMappedPill.textContent = `${learnedCount} learned`;
+}
+
+function renderMidiVirtualKeys(snapshot) {
+  if (!dom.midiVirtualKeys) return;
+  const profile = snapshot.profiles.find((p) => p.id === snapshot.activeProfileId) || snapshot.profiles[0];
+  if (!profile) return;
+  const zone = normalizeKeyboardZone(profile.keyboardZone);
+  const keySig = `${zone.low}-${zone.high}-${snapshot.activeProfileId}`;
+  if (keySig !== midiSync.virtualKeys) {
+    midiSync.virtualKeys = keySig;
+    dom.midiVirtualKeys.innerHTML = '';
+    for (let note = zone.low; note <= zone.high; note++) {
+      const key = document.createElement('button');
+      key.type = 'button';
+      key.className = 'midi-key';
+      key.dataset.midiKey = String(note);
+      const isBlack = [1, 3, 6, 8, 10].includes(note % 12);
+      if (isBlack) key.classList.add('black');
+      key.textContent = isBlack ? '' : midiNoteName(note);
+      key.title = midiNoteName(note);
+      key.setAttribute('aria-label', `${midiNoteName(note)} sample pad key`);
+      dom.midiVirtualKeys.appendChild(key);
+    }
+  }
+  if (dom.midiVirtualZoneLabel) dom.midiVirtualZoneLabel.textContent = `${midiNoteName(zone.low)}–${midiNoteName(zone.high)}`;
+  const active = new Set((snapshot.activeNoteList || []).map((n) => n.note));
+  for (const key of dom.midiVirtualKeys.querySelectorAll('.midi-key')) {
+    key.classList.toggle('active', active.has(Number(key.dataset.midiKey)));
+  }
+}
+
+function renderMidiVirtualSurface(snapshot) {
+  const profile = snapshot.profiles.find((p) => p.id === snapshot.activeProfileId) || snapshot.profiles[0];
+  if (!profile) return;
+  const actions = profile.logicalActions || {};
+  if (dom.midiVirtualProfileName) dom.midiVirtualProfileName.textContent = profile.name;
+  for (const el of document.querySelectorAll('[data-midi-virtual]')) {
+    const label = el.querySelector('[data-midi-action-label]');
+    if (label) label.textContent = virtualLabelForAction(actions[el.dataset.midiVirtual]);
+  }
+  for (const wrap of document.querySelectorAll('.midi-knob')) {
+    const input = wrap.querySelector('input[data-midi-knob]');
+    const out = wrap.querySelector('output');
+    if (input && out) out.textContent = String(Math.round((Number(input.value) / 127) * 100));
+  }
+  if (dom.midiVirtualBend && document.activeElement !== dom.midiVirtualBend) {
+    const bend = clamp(Number(snapshot.pitchBend) || 0, -1, 1);
+    dom.midiVirtualBend.value = String(Math.round(bend * 100));
+    if (dom.midiVirtualBendOut) dom.midiVirtualBendOut.textContent = bend.toFixed(2);
+  }
+  if (dom.midiVirtualModOut && dom.midiVirtualMod) dom.midiVirtualModOut.textContent = dom.midiVirtualMod.value;
+  renderMidiVirtualKeys(snapshot);
+}
+
+function renderMidiMonitor(snapshot) {
+  if (!dom.midiMonitorList) return;
+  const entries = snapshot.monitor || [];
+  const last = entries[entries.length - 1];
+  const sig = `${snapshot.messageCount}:${entries.length}:${last?.time || 0}:${last?.text || ''}:${snapshot.settings?.inputMonitor ? 1 : 0}`;
+  if (sig === midiSync.monitor) return;
+  midiSync.monitor = sig;
+  dom.midiMonitorList.innerHTML = '';
+  if (!entries.length) {
+    const p = document.createElement('p');
+    p.className = 'empty-note';
+    p.textContent = snapshot.settings?.inputMonitor ? 'No MIDI messages yet.' : 'Input monitor is off. Turn it on tap-by-tap in Controller to record messages.';
+    dom.midiMonitorList.appendChild(p);
+    return;
+  }
+  for (const entry of entries.slice(-60).reverse()) {
+    const row = document.createElement('div');
+    row.className = 'midi-monitor-row';
+    if (entry.filtered) row.classList.add('filtered');
+    if (entry.learn) row.classList.add('learn');
+    else if (entry.direction === 'SYSTEM' || entry.direction === 'PANIC' || entry.direction === 'RELEASE') row.classList.add('system');
+    else if (entry.matched) row.classList.add('matched');
+    const time = document.createElement('span');
+    time.className = 'midi-monitor-time';
+    time.textContent = new Date(entry.time || Date.now()).toLocaleTimeString([], { hour12: false });
+    row.appendChild(time);
+    row.appendChild(document.createTextNode(entry.text || ''));
+    dom.midiMonitorList.appendChild(row);
+  }
+}
+
+function renderMidiUI(snapshot) {
+  if (!snapshot) return;
+  midiSnapshot = snapshot;
+  renderMidiStatus(snapshot);
+  renderMidiInputs(snapshot);
+  renderMidiProfiles(snapshot);
+  renderMidiMappings(snapshot);
+  renderMidiVirtualSurface(snapshot);
+  renderMidiMonitor(snapshot);
+}
+
+function handleMidiChange(snapshot) {
+  midiSnapshot = snapshot;
+  renderMidiUI(snapshot);
+}
+
+function handleMidiMonitor(entry) {
+  if (!entry || !dom.midiLastActivity) return;
+  dom.midiLastActivity.textContent = `${new Date(entry.time || Date.now()).toLocaleTimeString([], { hour12: false })} · ${entry.text || ''}`;
+}
+
+function handleMidiLearn(result) {
+  if (!result) return;
+  if (result.ok) toast(result.message || 'MIDI Learn complete.', 'ok', 3800);
+  else toast(result.message || 'MIDI Learn failed.', 'error', 4800);
+}
+
+function handleMidiProfileSwitch(profile, index, source) {
+  if (!profile) return;
+  const how = source === 'program' ? 'Program Change' : source === 'manual' ? 'profile selected' : source;
+  toast(`MIDI profile: ${profile.name} (${how})`, 'ok', 2200);
+}
+
+function clearMidiMonitor() {
+  if (!midi) return;
+  midi.monitor.length = 0;
+  midiSync.monitor = '';
+  renderMidiUI(midi.getSnapshot());
+  toast('MIDI monitor cleared');
+}
+
+/* ------------------------------------------------------------------ */
+/* MIDI action dispatch                                                */
+/* ------------------------------------------------------------------ */
+function handleMidiAction(action, value, payload = {}) {
+  Promise.resolve(dispatchMidiAction(action, value, payload || {})).catch((err) => {
+    console.error('MIDI action failed', action, err);
+    toast(`MIDI action failed: ${err?.message || err}`, 'error', 4200);
+  });
+}
+
+function midiSeekByBeats(delta) {
+  if (!engine.loaded) return;
+  const beatSec = 60 / Math.max(40, engine.bpm);
+  const pos = clamp(engine.getSourcePos() + delta * 4 * beatSec, 0, engine.duration);
+  engine.seek(pos);
+  lastTimeSecond = -1;
+  refreshTransportUI();
+  updateLoopUI();
+}
+
+async function midiJumpCue(dir) {
+  if (!engine.loaded) return;
+  const pos = engine.getSourcePos();
+  const cues = state.cues
+    .map((c, i) => ({ c, i }))
+    .filter((x) => Number.isFinite(x.c))
+    .sort((a, b) => a.c - b.c);
+  const target = dir < 0
+    ? cues.filter((x) => x.c < pos - 0.05).pop()
+    : cues.find((x) => x.c > pos + 0.05);
+  if (!target) {
+    toast(dir < 0 ? 'No hot cue before the playhead.' : 'No hot cue after the playhead.');
+    return;
+  }
+  state.activeLoopPad = null;
+  await engine.triggerCue(target.c, { quantize: state.quantize });
+  lastTimeSecond = -1;
+  updateLoopUI();
+}
+
+function panicMidi() {
+  if (midiSampler) midiSampler.releaseAll();
+  if (midi) midi.panic('manual panic');
+  toast('MIDI panic: all notes and controllers released', 'ok', 2400);
+}
+
+async function dispatchMidiAction(action, value, payload) {
+  if (!action || !MIDI_ACTIONS[action]) return;
+  const phase = payload.phase;
+  const v = clamp(Number(value) || 0, 0, 1);
+  const loaded = engine.loaded;
+
+  if (action.startsWith('stem.toggleMute:')) {
+    const key = action.split(':')[1];
+    if (!STEM_KEYS.includes(key)) return;
+    if (!loaded) { toast('Load a track first.', '', 1800); return; }
+    pushHistory();
+    state.stems[key].muted = !state.stems[key].muted;
+    state.isoMode = null;
+    state.isoSnapshot = null;
+    applyAllStemState();
+    refreshPadStates();
+    toast(`${STEM_META[key].name} ${state.stems[key].muted ? 'muted' : 'unmuted'}`, '', 1200);
+    return;
+  }
+  if (action.startsWith('stem.volume:')) {
+    const key = action.split(':')[1];
+    if (!STEM_KEYS.includes(key)) return;
+    pushHistoryGesture(`midi:${action}`);
+    state.stems[key].fader = v;
+    applyStemState(key);
+    return;
+  }
+  if (action === 'vocal.iso') {
+    if (!loaded) { toast('Load a track first.', '', 1600); return; }
+    toggleIso('vocal');
+    return;
+  }
+  if (action === 'instrumental') {
+    if (!loaded) { toast('Load a track first.', '', 1600); return; }
+    toggleIso('instrumental');
+    return;
+  }
+  if (action === 'reverse.toggle') {
+    if (!loaded) { toast('Load a track first.', '', 1600); return; }
+    await engine.toggleReverse();
+    refreshQuickModes();
+    refreshPadStates();
+    return;
+  }
+  if (action === 'brake.hold') {
+    if (!loaded) return;
+    if (phase === 'on') engine.setBrake(0.55);
+    else if (phase === 'off' || payload.all) engine.setBrake(1);
+    return;
+  }
+  if (action === 'sample.capture') {
+    if (!loaded) { toast('Load a track first.', '', 1600); return; }
+    toggleSampleCaptureMode();
+    return;
+  }
+  if (action.startsWith('sample.capture:')) {
+    const idx = clamp(Number(action.split(':')[1]), 0, 7);
+    await captureSampleToPad(idx);
+    return;
+  }
+  if (action.startsWith('sample.trigger:')) {
+    const idx = clamp(Number(action.split(':')[1]), 0, 7);
+    if (!loaded) { toast('Load a track first.', '', 1600); return; }
+    const buffer = state.samples[idx];
+    if (!buffer) { toast(`Sample ${idx + 1} is empty. Capture a beat first.`, '', 2000); return; }
+    await engine.triggerSample(buffer, { quantize: state.quantize, gain: 0.92 });
+    return;
+  }
+  if (action.startsWith('loop.toggle:')) {
+    const part = action.split(':')[1];
+    if (part === 'custom') { await toggleLoopButton(); return; }
+    if (!loaded) { toast('Load a track first.', '', 1600); return; }
+    const beats = Number(part) || 1;
+    const idx = LOOP_ACTIONS.findIndex((a) => a.action === `loop:${part}`);
+    if (idx >= 0 && state.activeLoopPad === idx && engine.getLoop()) {
+      engine.clearLoop();
+      state.activeLoopPad = null;
+      updateLoopUI();
+      return;
+    }
+    state.activeLoopPad = idx >= 0 ? idx : null;
+    state.midiLoopBeats = beats;
+    try {
+      await engine.startLoopBeats(beats, { hold: false });
+      updateLoopUI();
+    } catch (err) {
+      state.activeLoopPad = null;
+      toast(err.message || 'Loop failed.', 'error', 3600);
+    }
+    return;
+  }
+  if (action === 'loop.length') {
+    const lengths = [0.25, 0.5, 1, 2, 4, 8, 16];
+    const beats = lengths[Math.min(lengths.length - 1, Math.floor(clamp(v, 0, 0.9999) * lengths.length))];
+    if (beats === state.midiLoopBeats) return;
+    const hadLoop = Boolean(engine.loaded && (engine.getLoop() || state.activeLoopPad != null));
+    state.midiLoopBeats = beats;
+    if (hadLoop) {
+      state.activeLoopPad = null;
+      try {
+        await engine.startLoopBeats(beats, { hold: false });
+        updateLoopUI();
+      } catch (err) {
+        toast(err.message || 'Loop length update failed.', 'error', 3600);
+      }
+    }
+    return;
+  }
+  if (action.startsWith('fx.')) {
+    const which = action.slice(3);
+    if (which === 'modulation') {
+      const val = clamp(v, 0, 1);
+      const target = state.activeTarget;
+      pushHistoryGesture('midi:fx.modulation');
+      for (const [fx, weight] of [['flanger', 1], ['echo', 0.45]]) {
+        state.racks[target][fx] = clamp(val * weight, 0, 1);
+        if (engine.initialized) engine.setRackValue(target, fx, state.racks[target][fx]);
+      }
+      renderFxGrid();
+      return;
+    }
+    if (which === 'intensity') {
+      const val = clamp(v, 0, 1);
+      const target = state.activeTarget;
+      const weights = { reverb: 0.5, echo: 0.45, delay: 0.4, flanger: 0.35, bitcrusher: 0.3, distortion: 0.25, vinyl: 0.3 };
+      pushHistoryGesture('midi:fx.intensity');
+      for (const [fx, weight] of Object.entries(weights)) {
+        state.racks[target][fx] = clamp(val * weight, 0, 1);
+        if (engine.initialized) engine.setRackValue(target, fx, state.racks[target][fx]);
+      }
+      renderFxGrid();
+      return;
+    }
+    if (EFFECT_IDS.includes(which)) {
+      const target = state.activeTarget;
+      pushHistoryGesture(`midi:${action}`);
+      state.racks[target][which] = v;
+      if (engine.initialized) engine.setRackValue(target, which, v);
+      renderFxGrid();
+    }
+    return;
+  }
+  if (action === 'master.volume') {
+    pushHistoryGesture('midi:master.volume');
+    state.masterVolume = v;
+    if (engine.initialized) engine.setMasterVolume(state.masterVolume);
+    if (dom.masterVal) dom.masterVal.textContent = `${Math.round(state.masterVolume * 100)}%`;
+    masterFaderControl?.sync();
+    return;
+  }
+  if (action.startsWith('master.eq:')) {
+    const band = action.split(':')[1];
+    if (!['low', 'mid', 'high'].includes(band)) return;
+    const db = Math.round((clamp(v, 0, 1) * 24 - 12) * 10) / 10;
+    pushHistoryGesture(`midi:${action}`);
+    state.eq[band] = db;
+    if (engine.initialized) engine.setMasterEq(state.eq.low, state.eq.mid, state.eq.high);
+    const input = band === 'low' ? dom.eqLow : band === 'mid' ? dom.eqMid : dom.eqHigh;
+    const output = band === 'low' ? dom.eqLowOut : band === 'mid' ? dom.eqMidOut : dom.eqHighOut;
+    if (input) input.value = String(db);
+    if (output) output.textContent = signed(db);
+    return;
+  }
+  if (action === 'tempo.set') {
+    pushHistoryGesture('midi:tempo.set');
+    state.tempoPercent = Math.round(75 + clamp(v, 0, 1) * 50);
+    if (engine.initialized) engine.setTempo(state.tempoPercent / 100);
+    refreshBpmUI();
+    return;
+  }
+  if (action === 'pitch.set') {
+    pushHistoryGesture('midi:pitch.set');
+    state.pitchSemitones = Math.round(clamp(v, 0, 1) * 24 - 12);
+    if (engine.initialized) engine.setPitch(state.pitchSemitones);
+    refreshBpmUI();
+    return;
+  }
+  if (action === 'transport.togglePlay') {
+    if (!engine.initialized) {
+      try { await engine.init(); await engine.ensureRunning(); } catch (err) { toast(err.message || 'Audio could not start.', 'error', 4200); return; }
+    }
+    if (!engine.loaded) { toast('Load a track first.', '', 1800); return; }
+    if (engine.playing) engine.pause(); else await engine.play();
+    refreshTransportUI();
+    return;
+  }
+  if (action === 'transport.stop') {
+    if (!engine.loaded) return;
+    engine.pause();
+    engine.seek(0);
+    lastTimeSecond = -1;
+    refreshTransportUI();
+    updateLoopUI();
+    return;
+  }
+  if (action === 'transport.restart') {
+    if (!engine.loaded) return;
+    engine.restart();
+    lastTimeSecond = -1;
+    refreshTransportUI();
+    updateLoopUI();
+    return;
+  }
+  if (action === 'transport.toggleRecord') {
+    await toggleRecording();
+    return;
+  }
+  if (action === 'transport.toggleLoop') {
+    await toggleLoopButton();
+    return;
+  }
+  if (action === 'transport.seekBack') { midiSeekByBeats(-1); return; }
+  if (action === 'transport.seekForward') { midiSeekByBeats(1); return; }
+  if (action === 'transport.prevCue') { await midiJumpCue(-1); return; }
+  if (action === 'transport.nextCue') { await midiJumpCue(1); return; }
+  if (action === 'transport.panic') { panicMidi(); return; }
+  if (action === 'transport.undo' || action === 'edit.undo') { undoMixer(); return; }
+  if (action === 'transport.redo' || action === 'edit.redo') { redoMixer(); return; }
+  if (action === 'synth.play') {
+    const sampler = ensureMidiSampler();
+    if (!sampler) return;
+    if (phase === 'off' || payload.all) {
+      if (payload.all || payload.note == null) sampler.releaseAll();
+      else sampler.release(payload.note);
+      return;
+    }
+    if (payload.note != null) {
+      const vel = clamp(v > 0.001 ? v : 0.8, 0.05, 1);
+      sampler.trigger(payload.note, vel);
+    }
+    return;
+  }
+  if (action === 'synth.vibrato') {
+    ensureMidiSampler()?.setVibrato(v);
+    return;
+  }
+  if (action === 'pitch.bend') {
+    ensureMidiSampler()?.setPitchBend(clamp(Number(value) || 0, -1, 1));
+    return;
+  }
+  if (action === 'profile.next') { midi?.stepProfile(1); return; }
+  if (action === 'profile.prev') { midi?.stepProfile(-1); return; }
+}
+
+/* ------------------------------------------------------------------ */
+/* MIDI UI bindings                                                    */
+/* ------------------------------------------------------------------ */
+function bindMidiEvents() {
+  buildMidiVirtualSurface();
+
+  const withMidi = async (fn, okMessage = '') => {
+    if (!midi) return;
+    try {
+      const snap = await fn();
+      if (snap) renderMidiUI(snap);
+      if (okMessage) toast(okMessage, 'ok', 2200);
+    } catch (err) { toast(err?.message || 'MIDI operation failed.', 'error', 4600); }
+  };
+
+  if (dom.btnMidiEnable) {
+    dom.btnMidiEnable.addEventListener('click', () => {
+      if (!midi) return;
+      withMidi(() => midi.init().then((snap) => {
+        if (snap.connected) toast('MIDI connected', 'ok', 2400);
+        else if (snap.error) toast(snap.error, 'error', 4600);
+        else toast('MIDI access granted. No input is connected yet.', '', 3400);
+        return snap;
+      }));
+    });
+  }
+  if (dom.btnMidiRefresh) {
+    dom.btnMidiRefresh.addEventListener('click', () => {
+      withMidi(() => midi.reconnect().then((snap) => {
+        if (snap.connected) toast('MIDI input refreshed', 'ok', 2000);
+        else if (snap.initialized) toast('No MIDI input connected. Plug in the LX25+ and refresh.', '', 3400);
+        return snap;
+      }));
+    });
+  }
+  if (dom.midiInputSelect) {
+    dom.midiInputSelect.addEventListener('change', () => {
+      withMidi(() => midi.selectInput(dom.midiInputSelect.value).then((snap) => {
+        toast(snap.connected ? `Using ${snap.selectedInputName || 'MIDI input'}` : 'MIDI input disconnected or none selected', snap.connected ? 'ok' : '', 2600);
+        return snap;
+      }));
+    });
+  }
+  if (dom.midiChannelSelect) {
+    dom.midiChannelSelect.addEventListener('change', () => {
+      if (!midi) return;
+      midi.setChannel(dom.midiChannelSelect.value === 'omni' ? 'omni' : Number(dom.midiChannelSelect.value));
+    });
+  }
+  if (dom.midiAutoConnect) dom.midiAutoConnect.addEventListener('change', () => { midi?.setAutoConnect(dom.midiAutoConnect.checked); });
+  if (dom.midiInputMonitor) dom.midiInputMonitor.addEventListener('change', () => { midi?.setInputMonitor(dom.midiInputMonitor.checked); });
+  if (dom.midiProfileSelect) {
+    dom.midiProfileSelect.addEventListener('change', () => {
+      if (!midi) return;
+      if (!midi.selectProfile(dom.midiProfileSelect.value)) toast('Could not select that profile.', 'error', 3600);
+    });
+  }
+  if (dom.midiHardwarePreset) {
+    dom.midiHardwarePreset.addEventListener('change', () => {
+      if (!midi) return;
+      midi.setHardwarePreset(dom.midiHardwarePreset.value);
+      toast(dom.midiHardwarePreset.value === 'auto' ? 'LX25+ preset auto-detect enabled' : `Using LX25+ Preset ${dom.midiHardwarePreset.value} mapping`, 'ok', 2200);
+    });
+  }
+  if (dom.btnMidiProfileNew) {
+    dom.btnMidiProfileNew.addEventListener('click', () => {
+      if (!midi) return;
+      const proposed = window.prompt('Name the new MIDI profile (it copies the active profile):', '');
+      if (proposed === null) return;
+      const result = midi.createProfile(proposed);
+      if (!result.ok) toast(result.error || 'Could not create the profile.', 'error', 3800);
+    });
+  }
+  if (dom.btnMidiProfileDelete) {
+    dom.btnMidiProfileDelete.addEventListener('click', () => {
+      if (!midi) return;
+      const profile = midi.activeProfile();
+      if (!profile) return;
+      if (profile.builtin) { toast('Built-in profiles cannot be deleted. Create a custom profile from one instead.', '', 3600); return; }
+      if (!window.confirm(`Delete the custom MIDI profile “${profile.name}”?`)) return;
+      const result = midi.deleteProfile(profile.id);
+      if (!result.ok) toast(result.error || 'Could not delete the profile.', 'error', 3800);
+    });
+  }
+  if (dom.btnMidiResetMappings) {
+    dom.btnMidiResetMappings.addEventListener('click', () => {
+      if (!midi) return;
+      const profile = midi.activeProfile();
+      if (!profile) return;
+      if (!window.confirm(`Reset all actions, Learn overrides and the keyboard zone for “${profile.name}”?`)) return;
+      midi.resetProfileMappings();
+      toast('Profile mappings reset to defaults', 'ok', 2400);
+    });
+  }
+  if (dom.btnMidiExportConfig) {
+    dom.btnMidiExportConfig.addEventListener('click', () => {
+      if (!midi) return;
+      try {
+        const config = midi.exportConfig();
+        const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' });
+        downloadBlob(blob, 'pocket-remix-midi-config.json');
+        toast('MIDI profiles and settings exported', 'ok', 2600);
+      } catch (err) { toast(`Could not export MIDI config: ${err.message || err}`, 'error', 4200); }
+    });
+  }
+  if (dom.btnMidiPanic) dom.btnMidiPanic.addEventListener('click', panicMidi);
+  if (dom.btnMidiMonitorClear) dom.btnMidiMonitorClear.addEventListener('click', clearMidiMonitor);
+
+  // Mapping editor (delegated)
+  if (dom.midiMappings) {
+    dom.midiMappings.addEventListener('change', (e) => {
+      const select = e.target.closest('select[data-midi-action]');
+      if (!select || !midi) return;
+      const logical = select.dataset.midiAction;
+      if (midi.setAction(logical, select.value)) {
+        toast(`${LOGICAL_BY_ID[logical]?.label || logical} → ${MIDI_ACTIONS[select.value]?.label || select.value}`, 'ok', 2000);
+      }
+    });
+    dom.midiMappings.addEventListener('click', (e) => {
+      if (!midi) return;
+      const learnBtn = e.target.closest('[data-midi-learn]');
+      if (learnBtn) {
+        const logical = learnBtn.dataset.midiLearn;
+        if (midi.learnArmed?.logical === logical) {
+          midi.cancelLearn();
+          renderMidiUI(midi.getSnapshot());
+          toast('MIDI Learn cancelled');
+          return;
+        }
+        if (midi.armLearn(logical)) {
+          const meta = LOGICAL_BY_ID[logical];
+          toast(`MIDI Learn: ${logical === 'keyboard' ? 'press a keyboard key' : `move ${meta?.label || logical} on the LX25+ or virtual surface`} within 12 s.`, '', 3000);
+        }
+        return;
+      }
+      const clearBtn = e.target.closest('[data-midi-clear]');
+      if (clearBtn) {
+        const logical = clearBtn.dataset.midiClear;
+        if (midi.clearMapping(logical)) {
+          toast(`Cleared learned mapping for ${LOGICAL_BY_ID[logical]?.label || logical}`, 'ok', 2200);
+          renderMidiUI(midi.getSnapshot());
+        }
+      }
+    });
+  }
+
+  // Virtual surface buttons (transport, pads, footswitch)
+  const virtualDown = (e) => {
+    const btn = e.target.closest('[data-midi-virtual]');
+    if (!btn || !midi) return;
+    e.preventDefault();
+    try { btn.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+    btn.classList.add('active');
+    midi.simulateControl(btn.dataset.midiVirtual, 1, { channel: midiVirtualChannel() });
+  };
+  const virtualUp = (e) => {
+    const btn = e.target.closest('[data-midi-virtual]');
+    if (!btn || !midi) return;
+    btn.classList.remove('active');
+    midi.simulateControl(btn.dataset.midiVirtual, 0, { channel: midiVirtualChannel() });
+  };
+  for (const container of [dom.midiVirtualTransport, dom.midiVirtualPads]) {
+    if (!container) continue;
+    container.addEventListener('pointerdown', virtualDown);
+    container.addEventListener('pointerup', virtualUp);
+    container.addEventListener('pointercancel', virtualUp);
+    container.addEventListener('lostpointercapture', virtualUp);
+  }
+  if (dom.midiVirtualFootswitch) {
+    dom.midiVirtualFootswitch.addEventListener('pointerdown', (e) => {
+      if (!midi) return;
+      e.preventDefault();
+      try { dom.midiVirtualFootswitch.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+      dom.midiVirtualFootswitch.classList.add('active');
+      midi.simulateControl('footswitch', 1, { channel: midiVirtualChannel() });
+    });
+    const footUp = () => {
+      dom.midiVirtualFootswitch.classList.remove('active');
+      midi?.simulateControl('footswitch', 0, { channel: midiVirtualChannel() });
+    };
+    dom.midiVirtualFootswitch.addEventListener('pointerup', footUp);
+    dom.midiVirtualFootswitch.addEventListener('pointercancel', footUp);
+    dom.midiVirtualFootswitch.addEventListener('lostpointercapture', footUp);
+  }
+
+  // Virtual keyboard
+  if (dom.midiVirtualKeys) {
+    const keyDown = (e) => {
+      const key = e.target.closest('.midi-key');
+      if (!key || !midi) return;
+      e.preventDefault();
+      try { key.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+      key.classList.add('active');
+      midi.simulateControl('keyboard', 1, { note: Number(key.dataset.midiKey), velocity: 0.8, channel: midiVirtualChannel() });
+    };
+    const keyUp = (e) => {
+      const key = e.target.closest('.midi-key');
+      if (!key || !midi) return;
+      key.classList.remove('active');
+      midi.simulateControl('keyboard', 0, { note: Number(key.dataset.midiKey), channel: midiVirtualChannel() });
+    };
+    dom.midiVirtualKeys.addEventListener('pointerdown', keyDown);
+    dom.midiVirtualKeys.addEventListener('pointerup', keyUp);
+    dom.midiVirtualKeys.addEventListener('pointercancel', keyUp);
+    dom.midiVirtualKeys.addEventListener('lostpointercapture', keyUp);
+  }
+
+  // Virtual knobs + fader + wheels
+  if (dom.midiVirtualKnobs) {
+    dom.midiVirtualKnobs.addEventListener('input', (e) => {
+      const input = e.target.closest('input[data-midi-knob]');
+      if (!input || !midi) return;
+      const logical = input.dataset.midiKnob;
+      const v = clamp(Number(input.value) / 127, 0, 1);
+      const out = input.closest('.midi-knob')?.querySelector('output');
+      if (out) out.textContent = String(Math.round(v * 100));
+      midi.simulateControl(logical, v, { channel: midiVirtualChannel() });
+    });
+  }
+  if (dom.midiVirtualFader) {
+    dom.midiVirtualFader.addEventListener('input', () => {
+      if (!midi) return;
+      const v = clamp(Number(dom.midiVirtualFader.value) / 127, 0, 1);
+      midi.simulateControl('fader1', v, { channel: midiVirtualChannel() });
+    });
+  }
+  if (dom.midiVirtualBend) {
+    dom.midiVirtualBend.addEventListener('input', () => {
+      if (!midi) return;
+      const v = clamp(Number(dom.midiVirtualBend.value) / 100, -1, 1);
+      if (dom.midiVirtualBendOut) dom.midiVirtualBendOut.textContent = v.toFixed(2);
+      midi.simulateControl('pitchBend', v, { channel: midiVirtualChannel() });
+    });
+    const spring = () => {
+      if (!midi) return;
+      dom.midiVirtualBend.value = '0';
+      if (dom.midiVirtualBendOut) dom.midiVirtualBendOut.textContent = '0.00';
+      midi.simulateControl('pitchBend', 0, { channel: midiVirtualChannel() });
+    };
+    dom.midiVirtualBend.addEventListener('pointerup', spring);
+    dom.midiVirtualBend.addEventListener('pointercancel', spring);
+    dom.midiVirtualBend.addEventListener('lostpointercapture', spring);
+  }
+  if (dom.midiVirtualMod) {
+    dom.midiVirtualMod.addEventListener('input', () => {
+      if (!midi) return;
+      const raw = clamp(Number(dom.midiVirtualMod.value), 0, 127);
+      if (dom.midiVirtualModOut) dom.midiVirtualModOut.textContent = String(Math.round(raw));
+      midi.simulateControl('modWheel', raw / 127, { channel: midiVirtualChannel() });
+    });
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Desktop shell bridge (Electron)                                     */
+/* ------------------------------------------------------------------ */
+function setDesktopButtonDisabled(id, disabled) {
+  if (dom[id]) dom[id].disabled = Boolean(disabled);
+}
+
+function appendDesktopLog(entry) {
+  if (!entry) return;
+  const line = typeof entry === 'string' ? entry : String(entry.line ?? entry.message ?? '');
+  if (!line) return;
+  const source = typeof entry === 'object' ? (entry.source || 'log') : 'log';
+  const time = new Date((typeof entry === 'object' && entry.time) || Date.now())
+    .toLocaleTimeString([], { hour12: false });
+  for (const part of line.replace(/\r/g, '').split('\n')) {
+    if (!part.trim()) continue;
+    desktopLogLines.push(`[${time}] ${source}: ${part}`);
+  }
+  if (desktopLogLines.length > 260) desktopLogLines = desktopLogLines.slice(-260);
+  if (dom.desktopServerLog) {
+    dom.desktopServerLog.textContent = desktopLogLines.join('\n');
+    dom.desktopServerLog.scrollTop = dom.desktopServerLog.scrollHeight;
+  }
+}
+
+function renderDesktopStatus(status) {
+  if (!dom.desktopServerPill) return;
+  if (!isDesktop()) {
+    dom.desktopServerPill.textContent = 'Browser mode';
+    dom.desktopServerPill.className = 'status-pill';
+    return;
+  }
+  if (status && Array.isArray(status.logLines) && status.logLines.length && !desktopLogLines.length) {
+    desktopLogLines = status.logLines.slice(-120).map((e) => {
+      const time = new Date(e.time || Date.now()).toLocaleTimeString([], { hour12: false });
+      return `[${time}] ${e.source || 'log'}: ${e.line || ''}`;
+    });
+    if (dom.desktopServerLog) {
+      dom.desktopServerLog.textContent = desktopLogLines.join('\n');
+      dom.desktopServerLog.scrollTop = dom.desktopServerLog.scrollHeight;
+    }
+  }
+  const installed = Boolean(status?.installed);
+  dom.desktopServerPill.textContent = status?.running ? 'Server running'
+    : installed ? 'Server installed' : 'Setup needed';
+  dom.desktopServerPill.className = `status-pill ${status?.running ? 'on' : installed ? '' : 'warn'}`.trim();
+  if (dom.desktopServerDetail) {
+    if (status?.running) {
+      dom.desktopServerDetail.textContent = `Local server ${status.url || 'http://127.0.0.1:8000'} is running${status.pid ? ` (PID ${status.pid})` : ''}. The server URL is set automatically in Music; audio stays on this PC.`;
+    } else if (status?.error) {
+      dom.desktopServerDetail.textContent = status.error;
+    } else if (installed) {
+      dom.desktopServerDetail.textContent = 'Prerequisites are installed. Tap Start Local Server to launch FastAPI + Demucs in the background. The server listens on 127.0.0.1:8000.';
+    } else {
+      dom.desktopServerDetail.textContent = 'Tap Install Server Prerequisites to create the server virtual environment and download PyTorch/Demucs (require network; the first run takes several minutes). Python 3.10–3.12 and FFmpeg are separate system prerequisites.';
+    }
+  }
+  if (dom.btnDesktopStartServer) dom.btnDesktopStartServer.disabled = !installed || Boolean(status?.running);
+  if (dom.btnDesktopStopServer) dom.btnDesktopStopServer.disabled = !status?.running;
+}
+
+async function refreshDesktopUI() {
+  if (!isDesktop()) {
+    desktopStatus = null;
+    renderDesktopStatus(null);
+    if (dom.desktopServerPill) {
+      dom.desktopServerPill.textContent = 'Browser mode';
+      dom.desktopServerPill.className = 'status-pill';
+    }
+    for (const id of ['btnDesktopStartServer', 'btnDesktopStopServer']) setDesktopButtonDisabled(id, true);
+    return;
+  }
+  const status = await desktopServerStatus();
+  desktopStatus = status;
+  renderDesktopStatus(status);
+}
+
+async function refreshAudioOutputs() {
+  const listEl = dom.desktopAudioOutputs;
+  if (!listEl) return;
+  let outputs = [];
+  try { outputs = await listAudioOutputs(); } catch (_) { outputs = []; }
+  listEl.innerHTML = '';
+  if (!outputs.length) {
+    const p = document.createElement('p');
+    p.className = 'empty-note';
+    p.textContent = 'No output labels available yet. The app follows the OS default audio device; open sound settings to choose it (Voicemeeter on Windows, PipeWire/PulseAudio/ALSA on Linux).';
+    listEl.appendChild(p);
+    return;
+  }
+  for (const out of outputs) {
+    const row = document.createElement('div');
+    row.className = 'list-item compact';
+    const main = document.createElement('div');
+    main.className = 'list-main';
+    const strong = document.createElement('strong');
+    strong.textContent = out.label || 'Audio output';
+    const meta = document.createElement('span');
+    meta.textContent = out.isDefault ? 'System default output' : 'Output device';
+    main.appendChild(strong);
+    main.appendChild(meta);
+    row.appendChild(main);
+    listEl.appendChild(row);
+  }
+}
+
+async function waitForServerReady(url, timeoutMs = 40000) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    try {
+      const health = await checkHealth(url);
+      state.serverHealth = health || {};
+      state.serverOk = true;
+      updateServerUI();
+      return health;
+    } catch (_) {
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+    }
+  }
+  return null;
+}
+
+async function setLocalServerUrl(url, opts = {}) {
+  let normalized;
+  try { normalized = normalizeServerUrl(url); }
+  catch (err) { if (!opts.silent) toast(err.message || 'Invalid server URL.', 'error', 4200); return false; }
+  const changed = normalized !== state.serverUrl;
+  state.serverUrl = normalized;
+  try { localStorage.setItem(LS.serverUrl, normalized); } catch (_) { /* ignore */ }
+  if (dom.serverUrlInput) dom.serverUrlInput.value = normalized;
+  if (dom.settingsServerUrl) dom.settingsServerUrl.value = normalized;
+  if (changed) {
+    state.aiQueue = [];
+    state.serverLibrary = [];
+    renderAiQueue();
+    renderServerLibrary([], '');
+  }
+  state.serverOk = false;
+  state.serverHealth = null;
+  updateServerUI();
+  if (!opts.silent) {
+    const health = await testServer(false, { loadLibrary: true });
+    if (health) toast('Local server connected', 'ok', 3000);
+  }
+  return true;
+}
+
+async function setupDesktopBridge() {
+  try { desktopInfo = await getDesktopInfo(); } catch (_) { desktopInfo = null; }
+  const desktop = isDesktop();
+  if (dom.desktopInfoLine) {
+    if (desktop && desktopInfo) {
+      const platform = desktopInfo.platform === 'win32' ? 'Windows'
+        : desktopInfo.platform === 'linux' ? 'Linux' : (desktopInfo.platform || 'Desktop');
+      dom.desktopInfoLine.textContent = `Desktop app ${desktopInfo.appVersion || ''} · ${platform} ${desktopInfo.arch || ''} · Electron ${desktopInfo.versions?.electron || ''} · secure local prs:// protocol. One-click neural server management and OS sound settings are available.`;
+    } else {
+      dom.desktopInfoLine.textContent = 'Browser/PWA mode. Desktop-only tools (one-click neural server install/start, server log, OS sound settings) are available in the Windows and Linux desktop app; the MIDI engine and virtual surface work here unchanged.';
+    }
+  }
+  if (!desktopListenersBound) {
+    desktopListenersBound = true;
+    desktopOnServerLog((entry) => appendDesktopLog(entry));
+    desktopOnServerStatus((status) => {
+      desktopStatus = status;
+      renderDesktopStatus(status);
+    });
+    desktopOnSetupOutput((payload) => {
+      if (!payload) return;
+      if (payload.message) {
+        appendDesktopLog({ source: 'setup', line: payload.message, time: Date.now() });
+        toast(payload.message, '', 4200);
+      }
+    });
+  }
+  await refreshDesktopUI();
+  await refreshAudioOutputs();
+}
+
+async function installDesktopServerFlow() {
+  if (!isDesktop()) {
+    toast('One-click server setup is available in the desktop app. On the PWA use server/install_windows.ps1 or install_linux.sh.', '', 4800);
+    return;
+  }
+  setDesktopButtonDisabled('btnDesktopInstallServer', true);
+  if (dom.desktopServerPill) {
+    dom.desktopServerPill.textContent = 'Installing…';
+    dom.desktopServerPill.className = 'status-pill warn';
+  }
+  appendDesktopLog({ source: 'system', line: 'Installing Python prerequisites (PyTorch, Demucs, FastAPI). The first run downloads large packages; watch this log.', time: Date.now() });
+  toast('Installing server prerequisites. Watch the local server log.', '', 4200);
+  try {
+    const result = await desktopInstallServer();
+    if (result?.ok) toast('Server prerequisites installed. Tap Start Local Server.', 'ok', 4800);
+    else toast(result?.error || 'Prerequisite install failed. See the log.', 'error', 5600);
+  } catch (err) {
+    toast(`Prerequisite install failed: ${err.message || err}`, 'error', 5600);
+  } finally {
+    await refreshDesktopUI();
+  }
+}
+
+async function startDesktopServerFlow() {
+  if (!isDesktop()) {
+    toast('Start the optional local server from the desktop app, or connect to your own HTTPS server URL in Music.', '', 4600);
+    return;
+  }
+  setDesktopButtonDisabled('btnDesktopStartServer', true);
+  try {
+    const result = await desktopStartServer();
+    if (result?.ok) {
+      desktopStatus = result.status || await desktopServerStatus();
+      renderDesktopStatus(desktopStatus);
+      const url = desktopStatus?.url || result.url || 'http://127.0.0.1:8000';
+      await setLocalServerUrl(url, { silent: true });
+      toast(`Local server process started. Waiting for ${state.serverUrl}…`, '', 3200);
+      const health = await waitForServerReady(state.serverUrl, 40000);
+      if (health) {
+        toast('Neural server connected and ready', 'ok', 3800);
+        loadServerLibrary();
+      } else {
+        toast('Server process is running but not answering yet. Watch the log, then tap Refresh status in Music.', '', 5200);
+      }
+    } else {
+      toast(result?.error || 'Server did not start. Check the log.', 'error', 5200);
+    }
+  } catch (err) {
+    toast(`Server did not start: ${err.message || err}`, 'error', 5200);
+  } finally {
+    await refreshDesktopUI();
+  }
+}
+
+async function stopDesktopServerFlow() {
+  if (!isDesktop()) { toast('Server controls are available in the desktop app.', '', 3600); return; }
+  try {
+    const result = await desktopStopServer();
+    if (result?.ok) {
+      toast('Local server stopped', 'ok', 2600);
+      state.serverOk = false; state.serverHealth = null; state.serverLibrary = [];
+      renderServerLibrary([], '');
+      updateServerUI();
+    } else {
+      toast(result?.error || 'Could not stop the server.', 'error', 4200);
+    }
+  } catch (err) {
+    toast(`Could not stop the server: ${err.message || err}`, 'error', 4200);
+  } finally {
+    await refreshDesktopUI();
+  }
+}
+
+async function openDesktopServerFolderFlow() {
+  const result = await desktopOpenServerFolder();
+  if (!result?.ok) toast(result?.error || 'Server folder is available in the desktop app.', '', 3600);
+}
+
+async function openDesktopAudioSettingsFlow() {
+  const result = await desktopOpenAudioSettings();
+  if (result?.ok) toast(result.message || 'Opened your OS sound settings. Choose Voicemeeter / PipeWire / PulseAudio / ALSA output there.', 'ok', 3600);
+  else toast(result?.error || 'Open your OS sound settings to choose the audio output device.', '', 4600);
+}
+
+async function toggleDesktopFullscreenFlow() {
+  const result = await desktopToggleFullscreen();
+  if (!result?.ok) toast(result?.error || 'Fullscreen is not available here.', '', 3200);
+}
+
+function bindDesktopEvents() {
+  if (dom.btnDesktopInstallServer) dom.btnDesktopInstallServer.addEventListener('click', installDesktopServerFlow);
+  if (dom.btnDesktopStartServer) dom.btnDesktopStartServer.addEventListener('click', startDesktopServerFlow);
+  if (dom.btnDesktopStopServer) dom.btnDesktopStopServer.addEventListener('click', stopDesktopServerFlow);
+  if (dom.btnDesktopOpenFolder) dom.btnDesktopOpenFolder.addEventListener('click', openDesktopServerFolderFlow);
+  if (dom.btnDesktopAudioSettings) dom.btnDesktopAudioSettings.addEventListener('click', openDesktopAudioSettingsFlow);
+  if (dom.btnDesktopFullscreen) dom.btnDesktopFullscreen.addEventListener('click', toggleDesktopFullscreenFlow);
+  if (dom.btnDesktopOutputsRefresh) dom.btnDesktopOutputsRefresh.addEventListener('click', () => { refreshAudioOutputs(); });
+}
+
+/* ------------------------------------------------------------------ */
 /* Launch + bindings + boot                                            */
 /* ------------------------------------------------------------------ */
 function bindEvents() {
+  bindMidiEvents();
+  bindDesktopEvents();
   // Engine events keep transport, loop, grid and key-lock UI honest even when
   // playback changes without a direct button handler (natural end, pad hold, etc.).
   engine.on('transport', () => { refreshTransportUI(); updateLoopUI(); });
@@ -3211,8 +4678,9 @@ function bindEvents() {
   });
   dom.btnBpmHelp.addEventListener('click', () => toast('BPM and beat grid are detected automatically on import. Tap or Edit corrects them. Quantize makes loop, cue and sample pads land on the beat.', '', 5200));
 
-  // Undo / reset
+  // Undo / redo / reset
   dom.btnUndo.addEventListener('click', undoMixer);
+  if (dom.btnRedo) dom.btnRedo.addEventListener('click', redoMixer);
   dom.btnReset.addEventListener('click', resetMixer);
 
   // Pads
@@ -3355,6 +4823,23 @@ function bindEvents() {
   dom.btnExport2.addEventListener('click', () => { exportWavFromUI(); });
   dom.btnSaveSession.addEventListener('click', () => { saveSession('').catch((err) => toast(err.message || 'Could not save session.', 'error', 5000)); });
 
+  // Portable project files (.prs.json)
+  if (dom.btnProjectExport) dom.btnProjectExport.addEventListener('click', exportProjectFile);
+  if (dom.btnProjectImport && dom.projectFileInput) {
+    dom.btnProjectImport.addEventListener('click', () => dom.projectFileInput.click());
+    dom.projectFileInput.addEventListener('change', async () => {
+      const file = dom.projectFileInput.files && dom.projectFileInput.files[0];
+      if (!file) return;
+      try {
+        await importProjectFile(file);
+      } catch (err) {
+        toast(err.message || 'Could not import that project file.', 'error', 5200);
+      } finally {
+        dom.projectFileInput.value = '';
+      }
+    });
+  }
+
   // Spotify
   dom.btnSpotifyLogin.addEventListener('click', async () => {
     try {
@@ -3450,6 +4935,17 @@ function bindEvents() {
   window.addEventListener('keydown', (e) => {
     const tag = (e.target?.tagName || '').toLowerCase();
     if (tag === 'input' || tag === 'textarea' || tag === 'select' || tag === 'button' || tag === 'a' || e.target?.isContentEditable) return;
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      if (e.shiftKey) redoMixer(); else undoMixer();
+      return;
+    }
+    if (mod && e.key.toLowerCase() === 'y') {
+      e.preventDefault();
+      redoMixer();
+      return;
+    }
     if (e.code === 'Space') { e.preventDefault(); dom.btnPlay.click(); }
     else if (e.key >= '1' && e.key <= '8' && state.activeView === 'remix' && state.activeBank === 'loops') {
       const index = Number(e.key) - 1;
@@ -3463,10 +4959,13 @@ async function launchStudio() {
   if (state.launching) return;
   state.launching = true;
   dom.btnLaunch.disabled = true;
+  // Start Web MIDI inside the user gesture so browsers may grant it without a later prompt.
+  if (midi && !midi.access) midi.init().catch(() => {});
   showProcessing('LAUNCHING STUDIO', 'Starting the audio engine', 'Unlocking audio, loading worklets and preparing the mixer…', 12, 'Tap once; iOS requires a gesture before sound can start.');
   try {
     await engine.init();
     await engine.ensureRunning();
+    ensureMidiSampler();
     capabilities = browserCapabilities();
     updateCapabilityNotice();
     setProcessing({ percent: 60, kicker: 'AUDIO ENGINE', title: 'Audio engine ready', detail: engine.keyLockActive ? 'Independent key lock and bitcrusher worklets loaded.' : 'Running with turntable-linked pitch fallback.', note: engine.keyLockActive ? 'Tempo and pitch now work independently.' : 'AudioWorklet was unavailable in this browser context.' });
@@ -3524,6 +5023,14 @@ async function boot() {
   capabilities = browserCapabilities();
   spotify = new SpotifyController({ onChange: handleSpotifyChange });
   state.spotifySnap = spotify.snapshot();
+  midi = new MidiController({
+    onAction: handleMidiAction,
+    onChange: handleMidiChange,
+    onMonitor: handleMidiMonitor,
+    onLearn: handleMidiLearn,
+    onProfileSwitch: handleMidiProfileSwitch
+  });
+  midiSnapshot = midi.getSnapshot();
   setMode(state.mode, { save: false });
   dom.spotifyRedirectUri.textContent = `${location.origin}${location.pathname}`;
   if (spotify.clientId) dom.spotifyClientId.value = spotify.clientId;
@@ -3554,8 +5061,11 @@ async function boot() {
   updateCapabilityNotice();
   updateLoopUI();
   bindEvents();
+  renderMidiUI(midiSnapshot);
   resizeWaveform();
   registerServiceWorker();
+  setupDesktopBridge().catch((err) => console.warn('Desktop bridge setup', err));
+  if (isDesktop()) midi.init().catch(() => {});
 
   // OAuth redirect return
   try {
@@ -3591,6 +5101,11 @@ if (typeof window !== 'undefined') {
       state,
       saveBlobOffline: saveFileOffline,
       get spotify() { return spotify; },
+      get midi() { return midi; },
+      get midiSampler() { return midiSampler; },
+      get midiSnapshot() { return midiSnapshot; },
+      applyProjectMixToCurrentTrack,
+      drainPendingProject: maybeApplyPendingProject,
       get wave() { return waveState; }
     }),
     configurable: true
