@@ -204,7 +204,9 @@ try {
     transport: document.querySelectorAll('#midiVirtualTransport .midi-transport-btn').length,
     mappings: document.querySelectorAll('#midiMappings .midi-map-row').length,
     learnButtons: document.querySelectorAll('#midiMappings [data-midi-learn]').length,
-    profileOptions: document.querySelectorAll('#midiProfileSelect option').length
+    profileOptions: document.querySelectorAll('#midiProfileSelect option').length,
+    encoderModeOptions: document.querySelectorAll('#midiEncoderMode option').length,
+    softTakeoverControl: Boolean(document.getElementById('midiSoftTakeover'))
   }));
   check(midiDom.pads === 8, `Expected 8 virtual pads, got ${midiDom.pads}`);
   check(midiDom.keys === 25, `Expected 25 virtual keys, got ${midiDom.keys}`);
@@ -213,6 +215,8 @@ try {
   check(midiDom.mappings === 29, `Expected 29 mapping rows, got ${midiDom.mappings}`);
   check(midiDom.learnButtons === 29, `Expected 29 Learn buttons, got ${midiDom.learnButtons}`);
   check(midiDom.profileOptions === 4, `Expected 4 built-in profiles, got ${midiDom.profileOptions}`);
+  check(midiDom.encoderModeOptions === 4, `Expected 4 knob encoder modes, got ${midiDom.encoderModeOptions}`);
+  check(midiDom.softTakeoverControl, 'Soft takeover checkbox is missing');
 
   // Clicking the virtual pad DOM triggers pointer events and toggles the stem too.
   const padBefore = await page.evaluate(() => window.pocketRemixStudio.state.stems.drums.muted);
@@ -259,6 +263,28 @@ try {
   });
   check(keyHighlight, 'Virtual keyboard did not highlight the active note');
 
+  // Per-profile encoder settings through the UI, saved to localStorage.
+  await page.selectOption('#midiEncoderMode', 'relative-offset');
+  await page.check('#midiSoftTakeover');
+  const encoderSettings = await page.evaluate(() => {
+    const api = window.pocketRemixStudio;
+    const saved = JSON.parse(localStorage.getItem('prs_midi_profiles_v1') || '[]');
+    const profile = saved.find((p) => p.id === api.midi.activeProfileId());
+    return {
+      encoderMode: api.midi.activeProfile().encoderMode,
+      softTakeover: api.midi.activeProfile().softTakeover,
+      savedMode: profile?.encoderMode || '',
+      savedSoft: Boolean(profile?.softTakeover),
+      selectValue: document.getElementById('midiEncoderMode').value,
+      checked: document.getElementById('midiSoftTakeover').checked
+    };
+  });
+  check(encoderSettings.encoderMode === 'relative-offset', `Encoder mode did not apply: ${encoderSettings.encoderMode}`);
+  check(encoderSettings.softTakeover === true, 'Soft takeover did not apply');
+  check(encoderSettings.savedMode === 'relative-offset', `Encoder mode was not saved: ${encoderSettings.savedMode}`);
+  check(encoderSettings.savedSoft === true, 'Soft takeover was not saved');
+  check(encoderSettings.selectValue === 'relative-offset' && encoderSettings.checked === true, 'Encoder setting controls are out of sync');
+
   // Portable project round-trip: export, mutate mix + MIDI config, import and verify.
   const projectResult = await page.evaluate(async () => {
     const api = window.pocketRemixStudio;
@@ -273,6 +299,8 @@ try {
       eqLow: api.state.eq.low,
       quantize: api.state.quantize,
       pad8: api.midi.activeProfile().logicalActions.pad8,
+      encoderMode: api.midi.activeProfile().encoderMode,
+      softTakeover: api.midi.activeProfile().softTakeover,
       format: project.format,
       version: project.version,
       hasMidi: Boolean(project.midi && project.midi.profiles && project.midi.profiles.length >= 4),
@@ -284,6 +312,8 @@ try {
     api.state.eq.low = -7;
     api.state.quantize = 2;
     api.midi.setAction('pad8', 'loop.toggle:2');
+    api.midi.setEncoderMode('relative-twos');
+    api.midi.setSoftTakeover(false);
     await api.applyImportedProject(JSON.parse(JSON.stringify(project)));
     return {
       original,
@@ -292,7 +322,9 @@ try {
         bass: api.state.stems.bass.fader,
         eqLow: api.state.eq.low,
         quantize: api.state.quantize,
-        pad8: api.midi.activeProfile().logicalActions.pad8
+        pad8: api.midi.activeProfile().logicalActions.pad8,
+        encoderMode: api.midi.activeProfile().encoderMode,
+        softTakeover: api.midi.activeProfile().softTakeover
       }
     };
   });
@@ -306,8 +338,10 @@ try {
   check(Math.abs(projectResult.restored.eqLow - 3.5) < 1e-9, `Project import did not restore EQ: ${projectResult.restored.eqLow}`);
   check(Math.abs(projectResult.restored.quantize - 0.25) < 1e-9, `Project import did not restore quantize: ${projectResult.restored.quantize}`);
   check(projectResult.restored.pad8 === 'loop.toggle:16', `Project import did not restore the MIDI profile mapping: ${projectResult.restored.pad8}`);
+  check(projectResult.restored.encoderMode === 'relative-offset', `Project import did not restore the encoder mode: ${projectResult.restored.encoderMode}`);
+  check(projectResult.restored.softTakeover === true, 'Project import did not restore soft takeover');
 
-  // Persistence across reload: localStorage restores the edited MIDI profile/action.
+  // Persistence across reload: localStorage restores the edited MIDI profile/action/settings.
   pageErrors.length = 0;
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => Boolean(window.pocketRemixStudio?.midi), null, { timeout: 30000 });
@@ -318,11 +352,18 @@ try {
     return {
       action: api.midi.activeProfile().logicalActions.pad8,
       savedAction: profile?.logicalActions?.pad8 || '',
+      encoderMode: api.midi.activeProfile().encoderMode,
+      softTakeover: api.midi.activeProfile().softTakeover,
+      savedMode: profile?.encoderMode || '',
+      savedSoft: Boolean(profile?.softTakeover),
       activeProfileId: api.midi.activeProfileId()
     };
   });
   check(persisted.action === 'loop.toggle:16', `Pad 8 action was not restored after reload: ${persisted.action}`);
   check(persisted.savedAction === 'loop.toggle:16', `Saved MIDI profile did not contain Pad 8 action: ${persisted.savedAction}`);
+  check(persisted.encoderMode === 'relative-offset', `Encoder mode was not restored after reload: ${persisted.encoderMode}`);
+  check(persisted.softTakeover === true, 'Soft takeover was not restored after reload');
+  check(persisted.savedMode === 'relative-offset' && persisted.savedSoft === true, 'Saved MIDI profile is missing encoder settings');
   check(persisted.activeProfileId === 'lx25-studio', `Active profile was not restored after reload: ${persisted.activeProfileId}`);
 
   if (pageErrors.length) {
@@ -431,11 +472,117 @@ try {
   check(/Impact LX25\+/.test(hardwarePath.afterReconnect.name), 'Reconnect lost the selected LX25+ input');
   check(hardwarePath.voicesBeforeAllOff >= 1, 'Sampler did not start a voice before CC 120');
   check(hardwarePath.afterAllOff.active === 0 && hardwarePath.afterAllOff.voices === 0, 'CC 120 did not release all notes/voices');
+
+  const ccModes = await midiPage.evaluate(() => {
+    const api = window.pocketRemixStudio;
+    const input = window.__fakeMidiInput;
+    api.midi.setEncoderMode('absolute');
+    api.midi.setSoftTakeover(true);
+    const startMaster = api.state.masterVolume;
+    const startVocal = api.state.stems.vocals.fader;
+
+    // Soft takeover on the fader (Preset 4 fader CC 3, master.volume 0.85).
+    input.send([0xB0, 3, 20]);
+    const masterAfter20 = api.state.masterVolume;
+    input.send([0xB0, 3, 50]);
+    input.send([0xB0, 3, 110]); // crossing target 108
+    const masterAfterPickup = api.state.masterVolume;
+    const faderPickupMonitor = api.midi.getSnapshot().monitor.slice(-1)[0]?.continuous || null;
+    input.send([0xB0, 3, 112]);
+    const masterAfterMove = api.state.masterVolume;
+
+    // Soft takeover on Knob 1 (CC 89 detected as LX25+ Preset 4, stem.volume:vocals 0.82).
+    input.send([0xB0, 89, 10]);
+    const vocalAfter10 = api.state.stems.vocals.fader;
+    input.send([0xB0, 89, 50]);
+    input.send([0xB0, 89, 100]);
+    const vocalAfter100 = api.state.stems.vocals.fader;
+    const knobWaitingMonitor = api.midi.getSnapshot().monitor.slice(-1)[0]?.continuous || null;
+    input.send([0xB0, 89, 110]); // crossing target 104
+    const vocalAfterPickup = api.state.stems.vocals.fader;
+    const knobPickupMonitor = api.midi.getSnapshot().monitor.slice(-1)[0]?.continuous || null;
+    input.send([0xB0, 89, 112]);
+    const vocalAfterMove = api.state.stems.vocals.fader;
+    const knobMoveMonitor = api.midi.getSnapshot().monitor.slice(-1)[0]?.continuous || null;
+
+    // Relative modes on Knob 1.
+    api.midi.setSoftTakeover(false);
+    api.midi.setEncoderMode('relative-offset');
+    api.state.stems.vocals.fader = 0.5;
+    input.send([0xB0, 89, 65]); // 65 = +1 from seed 64
+    const vocalRelativeUp = api.state.stems.vocals.fader;
+    const relativeUpMonitor = api.midi.getSnapshot().monitor.slice(-1)[0]?.continuous || null;
+    input.send([0xB0, 89, 63]); // -1 back to 64
+    const vocalRelativeDown = api.state.stems.vocals.fader;
+    input.send([0xB0, 89, 64]); // zero step, no dispatch
+    const vocalRelativeZero = api.state.stems.vocals.fader;
+    const relativeZeroMonitor = api.midi.getSnapshot().monitor.slice(-1)[0]?.continuous || null;
+    api.midi.setEncoderMode('relative-twos');
+    input.send([0xB0, 89, 127]); // -1 -> 63
+    const vocalRelativeTwos = api.state.stems.vocals.fader;
+    api.midi.setEncoderMode('relative-sign');
+    input.send([0xB0, 89, 65]); // -1 -> 62
+    const vocalRelativeSign = api.state.stems.vocals.fader;
+
+    // The virtual knob stays absolute and bypasses relative decoding.
+    api.midi.simulateControl('knob1', 32 / 127);
+    const vocalVirtual = api.state.stems.vocals.fader;
+
+    // Per-profile settings are saved to localStorage.
+    api.midi.setSoftTakeover(true);
+    const saved = JSON.parse(localStorage.getItem('prs_midi_profiles_v1') || '[]')
+      .find((p) => p.id === api.midi.activeProfileId());
+    const savedMode = saved?.encoderMode || '';
+    const savedSoft = Boolean(saved?.softTakeover);
+    api.midi.setEncoderMode('absolute');
+    api.midi.setSoftTakeover(false);
+
+    return {
+      startMaster, startVocal, masterAfter20, masterAfterPickup, masterAfterMove, faderPickupMonitor,
+      vocalAfter10, vocalAfter100, vocalAfterPickup, vocalAfterMove, knobWaitingMonitor,
+      knobPickupMonitor, knobMoveMonitor, vocalRelativeUp, relativeUpMonitor,
+      vocalRelativeDown, vocalRelativeZero, relativeZeroMonitor, vocalRelativeTwos,
+      vocalRelativeSign, vocalVirtual, savedMode, savedSoft
+    };
+  });
+  check(Math.abs(ccModes.masterAfter20 - ccModes.startMaster) < 1e-9, 'Fader changed before soft-takeover pickup');
+  check(Math.abs(ccModes.masterAfterPickup - ccModes.startMaster) < 1e-9, 'Fader jumped on soft-takeover pickup');
+  check(ccModes.faderPickupMonitor && ccModes.faderPickupMonitor.phase === 'pickup' &&
+    ccModes.faderPickupMonitor.pickup === true &&
+    ccModes.faderPickupMonitor.targetRaw === Math.round(ccModes.startMaster * 127),
+    `Fader pickup monitor state is wrong: ${JSON.stringify(ccModes.faderPickupMonitor)}`);
+  check(Math.abs(ccModes.masterAfterMove - 112 / 127) < 1e-9, `Fader did not move after pickup: ${ccModes.masterAfterMove}`);
+  check(Math.abs(ccModes.vocalAfter10 - ccModes.startVocal) < 1e-9 &&
+    Math.abs(ccModes.vocalAfter100 - ccModes.startVocal) < 1e-9,
+    'Knob soft takeover changed the value before pickup');
+  check(ccModes.knobWaitingMonitor && ccModes.knobWaitingMonitor.phase === 'waiting' &&
+    ccModes.knobWaitingMonitor.engaged === false,
+    `Knob waiting monitor state is wrong: ${JSON.stringify(ccModes.knobWaitingMonitor)}`);
+  check(ccModes.knobPickupMonitor && ccModes.knobPickupMonitor.phase === 'pickup' &&
+    ccModes.knobPickupMonitor.pickup === true &&
+    ccModes.knobPickupMonitor.targetRaw === Math.round(ccModes.startVocal * 127),
+    `Knob pickup monitor state is wrong: ${JSON.stringify(ccModes.knobPickupMonitor)}`);
+  check(Math.abs(ccModes.vocalAfterPickup - ccModes.startVocal) < 1e-9, 'Knob jumped on soft-takeover pickup');
+  check(Math.abs(ccModes.vocalAfterMove - 112 / 127) < 1e-9, `Knob did not move after pickup: ${ccModes.vocalAfterMove}`);
+  check(ccModes.knobMoveMonitor && ccModes.knobMoveMonitor.engaged === true && ccModes.knobMoveMonitor.phase === 'move',
+    'Knob was not marked engaged after pickup');
+  check(Math.abs(ccModes.vocalRelativeUp - 65 / 127) < 1e-9, `Relative offset +1 failed: ${ccModes.vocalRelativeUp}`);
+  check(ccModes.relativeUpMonitor && ccModes.relativeUpMonitor.relative === true && ccModes.relativeUpMonitor.delta === 1,
+    'Relative up step was not reported as delta +1');
+  check(Math.abs(ccModes.vocalRelativeDown - 64 / 127) < 1e-9, `Relative offset -1 failed: ${ccModes.vocalRelativeDown}`);
+  check(Math.abs(ccModes.vocalRelativeZero - 64 / 127) < 1e-9, 'Relative zero step changed the value');
+  check(ccModes.relativeZeroMonitor && ccModes.relativeZeroMonitor.delta === 0 && ccModes.relativeZeroMonitor.dispatch === false,
+    'Relative zero step was not suppressed');
+  check(Math.abs(ccModes.vocalRelativeTwos - 63 / 127) < 1e-9, `Relative two's-complement failed: ${ccModes.vocalRelativeTwos}`);
+  check(Math.abs(ccModes.vocalRelativeSign - 62 / 127) < 1e-9, `Relative sign-bit failed: ${ccModes.vocalRelativeSign}`);
+  check(Math.abs(ccModes.vocalVirtual - 32 / 127) < 1e-9, `Virtual knob did not bypass relative decoding: ${ccModes.vocalVirtual}`);
+  check(ccModes.savedMode === 'relative-sign' && ccModes.savedSoft === true,
+    `Per-profile encoder settings were not saved: ${ccModes.savedMode}/${ccModes.savedSoft}`);
   if (midiErrors.length) {
     throw new Error(`Page errors during mock Web MIDI checks:\n${midiErrors.join('\n')}`);
   }
   await midiContext.close();
-  console.log('   PASS — mock Impact LX25+ detection, hardware-path pad/note routing, disconnect panic, reconnect and CC 120.');
+  console.log('   PASS — mock Impact LX25+ detection, hardware-path pad/note routing, disconnect panic, reconnect, CC 120, soft takeover on knob/fader and all relative encoder modes.');
   console.log('All end-to-end checks passed.');
 } finally {
   await browser.close().catch(() => {});

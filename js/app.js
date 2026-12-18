@@ -18,6 +18,7 @@ import { MidiController } from './midi-engine.js';
 import { MidiSampler } from './midi-sampler.js';
 import {
   LOGICAL_CONTROLS, LOGICAL_BY_ID, MIDI_ACTIONS, CONTROL_GROUPS, HARDWARE_PRESETS,
+  ENCODER_MODES, encoderModeLabel,
   actionOptionsHtml, displaySourceForLogical, midiChannelLabel, normalizeKeyboardZone
 } from './midi-profiles.js';
 import {
@@ -583,6 +584,7 @@ function applySnapshot(snap, opts = {}) {
   applyMixerToEngine();
   syncMixerControlsToState();
   state.waveDirty = true;
+  if (midi) midi.resetContinuous();
 }
 
 function undoMixer() {
@@ -2027,6 +2029,7 @@ async function activateLoadedStems(stems, grid, trackInfo) {
   redoStack = [];
   historyGesture = { key: '', time: 0 };
   updateUndoButton();
+  if (midi) midi.resetContinuous();
   if (midiSampler) midiSampler.releaseAll();
   if (engine.initialized) {
     engine.setTempo(1);
@@ -3430,6 +3433,10 @@ function buildMidiVirtualSurface() {
     dom.midiHardwarePreset.innerHTML = HARDWARE_PRESETS
       .map((p) => `<option value="${p.id}">${p.label}</option>`).join('');
   }
+  if (dom.midiEncoderMode) {
+    dom.midiEncoderMode.innerHTML = ENCODER_MODES
+      .map((m) => `<option value="${m.id}">${m.label}</option>`).join('');
+  }
   if (dom.midiVirtualTransport && !dom.midiVirtualTransport.childElementCount) {
     dom.midiVirtualTransport.innerHTML = '';
     for (const [logical, label] of MIDI_VIRTUAL_TRANSPORT) {
@@ -3545,13 +3552,15 @@ function renderMidiProfiles(snapshot) {
     dom.midiProfileSelect.value = snapshot.activeProfileId;
   }
   if (dom.midiHardwarePreset && profile) dom.midiHardwarePreset.value = profile.controllerPreset;
+  if (dom.midiEncoderMode && profile) dom.midiEncoderMode.value = profile.encoderMode || 'absolute';
+  if (dom.midiSoftTakeover && profile) dom.midiSoftTakeover.checked = Boolean(profile.softTakeover);
   if (dom.btnMidiProfileDelete) dom.btnMidiProfileDelete.disabled = !profile || profile.builtin || snapshot.profiles.length <= 1;
   if (dom.midiProfileDetail && profile) {
     const presetText = profile.controllerPreset === 'auto'
       ? (snapshot.detectedPreset ? `auto → Preset ${snapshot.detectedPreset}` : 'auto-detect waiting for a knob or fader CC')
       : `Preset ${profile.controllerPreset}`;
     const zone = normalizeKeyboardZone(profile.keyboardZone);
-    dom.midiProfileDetail.textContent = `Profile “${profile.name}” · ${profile.kind === 'lx25' ? 'LX25+ mode' : 'Universal MIDI'} · ${presetText} · keyboard zone notes ${zone.low}–${zone.high} · Program Change switching ${profile.programChangeSwitch ? 'on' : 'off'}.`;
+    dom.midiProfileDetail.textContent = `Profile “${profile.name}” · ${profile.kind === 'lx25' ? 'LX25+ mode' : 'Universal MIDI'} · ${presetText} · knobs ${encoderModeLabel(profile.encoderMode || 'absolute')} · soft takeover ${profile.softTakeover ? 'on' : 'off'} · keyboard zone notes ${zone.low}–${zone.high} · Program Change switching ${profile.programChangeSwitch ? 'on' : 'off'}.`;
   }
   if (dom.midiLearnBanner) {
     const learn = snapshot.learn;
@@ -3732,6 +3741,40 @@ function clearMidiMonitor() {
 /* ------------------------------------------------------------------ */
 /* MIDI action dispatch                                                */
 /* ------------------------------------------------------------------ */
+function getMidiActionValue(action) {
+  if (!action || typeof action !== 'string') return null;
+  if (action.startsWith('stem.volume:')) {
+    const key = action.split(':')[1];
+    const st = state.stems?.[key];
+    return st && Number.isFinite(st.fader) ? st.fader : null;
+  }
+  if (action.startsWith('fx.')) {
+    const which = action.slice(3);
+    const rack = state.racks?.[state.activeTarget || 'mix'];
+    if (!rack) return null;
+    if (which === 'intensity') return Number.isFinite(rack.reverb) ? clamp(rack.reverb / 0.5, 0, 1) : null;
+    if (which === 'modulation') return Number.isFinite(rack.flanger) ? rack.flanger : null;
+    if (EFFECT_IDS.includes(which)) return Number.isFinite(rack[which]) ? rack[which] : null;
+    return null;
+  }
+  if (action === 'master.volume') return Number.isFinite(state.masterVolume) ? state.masterVolume : null;
+  if (action.startsWith('master.eq:')) {
+    const band = action.split(':')[1];
+    return Number.isFinite(state.eq?.[band]) ? clamp((state.eq[band] + 12) / 24, 0, 1) : null;
+  }
+  if (action === 'tempo.set') return clamp((state.tempoPercent - 75) / 50, 0, 1);
+  if (action === 'pitch.set') return clamp((state.pitchSemitones + 12) / 24, 0, 1);
+  if (action === 'loop.length') {
+    const lengths = [0.25, 0.5, 1, 2, 4, 8, 16];
+    const beats = Number(state.midiLoopBeats);
+    let idx = lengths.findIndex((b) => Math.abs(b - beats) < 0.001);
+    if (idx < 0) idx = 4;
+    return (idx + 0.5) / lengths.length;
+  }
+  if (action === 'synth.vibrato') return midiSampler ? clamp(Number(midiSampler.vibrato) || 0, 0, 1) : 0;
+  return null;
+}
+
 function handleMidiAction(action, value, payload = {}) {
   Promise.resolve(dispatchMidiAction(action, value, payload || {})).catch((err) => {
     console.error('MIDI action failed', action, err);
@@ -4081,6 +4124,22 @@ function bindMidiEvents() {
       if (!midi) return;
       midi.setHardwarePreset(dom.midiHardwarePreset.value);
       toast(dom.midiHardwarePreset.value === 'auto' ? 'LX25+ preset auto-detect enabled' : `Using LX25+ Preset ${dom.midiHardwarePreset.value} mapping`, 'ok', 2200);
+    });
+  }
+  if (dom.midiEncoderMode) {
+    dom.midiEncoderMode.addEventListener('change', () => {
+      if (!midi) return;
+      midi.setEncoderMode(dom.midiEncoderMode.value);
+      const mode = ENCODER_MODES.find((m) => m.id === dom.midiEncoderMode.value);
+      toast(`Knob encoder mode: ${mode ? mode.label : dom.midiEncoderMode.value}`, 'ok', 2600);
+    });
+  }
+  if (dom.midiSoftTakeover) {
+    dom.midiSoftTakeover.addEventListener('change', () => {
+      if (!midi) return;
+      const on = dom.midiSoftTakeover.checked;
+      midi.setSoftTakeover(on);
+      toast(on ? 'Soft takeover on: move the control to the current value to pick it up.' : 'Soft takeover off: absolute knobs and the fader apply immediately.', 'ok', 3000);
     });
   }
   if (dom.btnMidiProfileNew) {
@@ -4721,6 +4780,7 @@ function bindEvents() {
     const btn = e.target.closest('.fx-target-btn');
     if (!btn || !TARGETS.includes(btn.dataset.target)) return;
     state.activeTarget = btn.dataset.target;
+    if (midi) midi.resetContinuous();
     renderFxGrid();
   });
   dom.fxGrid.addEventListener('input', (e) => {
@@ -5028,7 +5088,8 @@ async function boot() {
     onChange: handleMidiChange,
     onMonitor: handleMidiMonitor,
     onLearn: handleMidiLearn,
-    onProfileSwitch: handleMidiProfileSwitch
+    onProfileSwitch: handleMidiProfileSwitch,
+    getCurrentValue: getMidiActionValue
   });
   midiSnapshot = midi.getSnapshot();
   setMode(state.mode, { save: false });

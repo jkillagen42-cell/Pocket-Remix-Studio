@@ -1,3 +1,23 @@
+# Pocket Remix Studio v2.1.0 — Release Notes
+
+This release adds per-profile relative/endless encoder CC modes and soft takeover for absolute knobs and faders, so physical controls do not jump when their positions or mappings differ.
+
+## What’s new
+
+- **Knob encoder mode (per profile):** `Absolute (0–127)` (default), `Relative · centre 64`, `Relative · two’s complement` and `Relative · sign bit`. Relative modes decode physical knob CCs that drive continuous actions into signed deltas; the first message seeds a per-profile accumulator from the current action value (centre 64 if unknown), zero steps are suppressed, values clamp at 0/127, and changing profile, mapping, preset, input or action re-seeds the accumulator.
+- **Soft takeover (per profile):** absolute knobs and the fader wait until the physical control reaches or crosses the current action value before changing it. Pickup applies no jump; later CC values move the action normally. Pickup state re-arms on profile/mapping/preset/device changes and whenever external mixer state is applied (Undo/Redo, Reset, FX presets, sessions/projects, FX target change, new track).
+- **MIDI view controls:** **Knob encoder mode** and **Soft takeover** in the Profiles & preset panel. Both auto-save to the active profile in `localStorage`, are copied by **New Profile**, travel in **Export MIDI Config** and `.prs.json` project files, and are included in the compatibility record. **Reset Mappings** resets actions/overrides/keyboard zone/hardware preset but keeps the profile’s encoder mode and soft takeover setting.
+- **Diagnostics:** the Input monitor reports `waiting to pick up`, `picked up`, `relative +N/−N` and `at limit`. The on-screen virtual knobs/faders stay absolute and bypass relative decoding so they remain usable with any profile setting.
+- **Scope:** relative decoding applies to the eight knob controls when mapped to continuous actions; the fader stays absolute. Pad/button/transport actions and non-continuous knob actions keep their existing behavior. Soft takeover is mutually exclusive with relative decoding on a knob; the fader still uses soft takeover when enabled.
+
+## Verification and limits
+
+- Node tests cover relative delta decoding for all three conventions, accumulator seeding/limits/isolation/clearing, soft-takeover waiting/pickup/move (including exact, upward, downward and edge targets), fader gating, unknown-target bypass and profile normalization of the new fields.
+- Chromium E2E covers the MIDI-view controls and localStorage persistence, project export/import and reload restoration of encoder mode/soft takeover, and the mock Web MIDI hardware path for fader and Knob 1 soft takeover, all three relative modes with zero-step suppression, virtual-control absolute bypass and per-profile saving.
+- **No physical Nektar Impact LX25+ or other endless-encoder controller was tested.** Relative conventions vary between controllers; select the one matching your unit and confirm direction/steps in the Input monitor. Physical soft-takeover feel and hardware endless encoders still need hands-on validation. Desktop binaries remain automated, unsigned builds; all v2.0.0 limitations (target-PC runs, audible routing/latency, Demucs CUDA, Spotify login, Python/FFmpeg prerequisites, project audio not embedded) still apply.
+
+---
+
 # Pocket Remix Studio v2.0.0 — Release Notes
 
 Release date: 2026 (desktop/MIDI expansion).

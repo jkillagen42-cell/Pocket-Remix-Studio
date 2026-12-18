@@ -1,6 +1,6 @@
 # Pocket Remix Studio — MIDI & Nektar Impact LX25+ Guide
 
-Last reviewed for **v2.0.0**.
+Last reviewed for **v2.1.0**.
 
 > **Hardware testing honesty:** the LX25+ mapping in this guide is built from Nektar's official *Impact LX25+ User Guide* (Pad Map 1 = notes 36–43; User Presets 1/4/5 controller numbers) plus the community Ardour LX transport map (CC 102–107 on channel 16) because the official manual makes the transport buttons programmable but does not print one universal set of transport CCs. **No physical Impact LX25+ was available while building v2.0.0.** Every mapping is editable with MIDI Learn, and a complete virtual LX25+ surface is built into the app so the entire MIDI path can be tested without hardware.
 
@@ -81,7 +81,55 @@ Switch profiles from **MIDI → Active profile**, or with **Program Change** (wh
 | **LX25+ Sampler** | Pad/sampler performance | Pads 1–8 → trigger Samples 1–8; Knobs 1–8 → low-pass, high-pass, reverb, echo, delay, distortion, flanger, vinyl; footswitch → arm sample capture. |
 | **Universal MIDI** | Any USB MIDI controller | Pads (notes 36–43), keyboard (notes 48–72), pitch bend, mod wheel (CC 1), footswitch (CC 64) and transport CC 102–107 work; knobs/fader must be learned or assigned. |
 
-**New Profile** copies the active profile. Custom profiles can be deleted; the four built-in profiles can be edited and reset but not deleted. Changes to actions, Learn overrides, keyboard zone and profile selection auto-save to `localStorage` immediately (`prs_midi_profiles_v1`, `prs_midi_settings_v1`) and restore on next launch. **Export MIDI Config** saves a JSON backup; the same configuration is also included in portable `.prs.json` project files.
+**New Profile** copies the active profile. Custom profiles can be deleted; the four built-in profiles can be edited and reset but not deleted. Changes to actions, Learn overrides, keyboard zone, encoder mode, soft takeover and profile selection auto-save to `localStorage` immediately (`prs_midi_profiles_v1`, `prs_midi_settings_v1`) and restore on next launch. **Export MIDI Config** saves a JSON backup; the same configuration is also included in portable `.prs.json` project files.
+
+## Relative encoders and soft takeover
+
+Two per-profile settings in **MIDI → Profiles & preset** adapt knobs and faders whose physical positions do not match the current values:
+
+- **Knob encoder mode** — applies to the eight knob controls (`knob1`–`knob8`) when they drive a continuous action (stem volumes, effects, master EQ, tempo, pitch, loop length, vibrato). The fader always remains absolute.
+- **Soft takeover** — applies to absolute knobs and to the fader when they drive a continuous action.
+
+Both settings are stored on the active profile, auto-save, survive reloads, are copied by **New Profile**, and travel in **Export MIDI Config** and `.prs.json` project files. **Reset Mappings** resets actions, Learn overrides, keyboard zone and the hardware preset, but deliberately keeps the profile’s encoder mode and soft takeover setting.
+
+### Knob encoder modes
+
+Use the convention that matches your controller’s endless-encoder mode. Each message is decoded into a signed step count:
+
+| Mode | Positive steps | Negative steps | Zero / centre |
+| --- | --- | --- | --- |
+| **Absolute (0–127)** | CC value is the amount directly | — | — |
+| **Relative · centre 64** | 65 → +1 … 127 → +63 | 63 → −1 … 0 → −64 | 64 → 0 |
+| **Relative · two’s complement** | 1 → +1 … 63 → +63 | 65 → −63 … 127 → −1 | 64 or 0 → 0 |
+| **Relative · sign bit** | 1 → +1 … 63 → +63 | 65 → −1 … 127 → −63 | 64 or 0 → 0 |
+
+Behavior in a relative mode:
+
+- Each knob keeps a running CC-scale accumulator (0–127) per profile. The first message seeds the accumulator from the current action value (for example the current stem fader or FX amount), so the first detent does not jump. If the current value is unknown, it starts at the centre value 64.
+- Each decoded delta is added to the accumulator; the resulting `accumulator / 127` is sent to the action. A zero delta is ignored and does not redraw history.
+- At 0 or 127 further movement in the same direction is clamped and produces no change until the encoder turns back. Full-scale travel is 127 detents for a 1:1 continuous action.
+- Accumulators are independent per profile and logical control; changing the action, mapping, hardware preset, encoder mode, input or profile re-seeds them.
+- Relative decoding applies only to physical knob CCs driving continuous actions (including CCs assigned with Learn or mapping overrides). Non-continuous actions on knobs keep their button-style press behavior, and the fader stays absolute. The **Input monitor** shows the decoded delta as `relative +1` / `relative −1` (and `at limit` when clamped).
+- The on-screen **virtual knobs** always send absolute values through the simulated path and bypass relative decoding, so they stay usable while relative mode is on.
+
+### Soft takeover
+
+With **Soft takeover** enabled, absolute knobs and the fader must “pick up” the current action value before they change it:
+
+1. The first incoming value is compared with the current value converted to a 0–127 target. If it is already exactly on target, the control engages immediately.
+2. If not, values are suppressed until the physical control reaches or crosses the target value (moving either direction). The **Input monitor** shows `waiting to pick up` while suppressed.
+3. On pickup the current action value is kept (no jump) and the control becomes active; subsequent CC values move the action normally. The monitor shows `picked up` for the crossing message.
+4. Pickup state is cleared and re-armed whenever the app applies external mixer state or the mapping changes: profile switch, profile/mapping/preset edits, Learn/clear, device reconnect/change, controller preset change, encoder mode or soft takeover toggle, Undo/Redo, Reset, FX preset apply, session/project load, FX target change and loading a new track. This prevents a stale gate after the parameter was changed elsewhere.
+5. If the current action value cannot be determined, soft takeover does not block the control; the value is applied directly.
+
+Soft takeover is skipped for non-continuous actions and for the virtual surface controls (which represent the current value directly). Relative modes and soft takeover are mutually exclusive on a knob: when the knob encoder mode is relative, the knob uses its accumulator; the fader still uses soft takeover when enabled.
+
+### Quick troubleshooting
+
+- If a knob jumps straight to a new value: enable **Soft takeover** for absolute knobs, or switch the knob to the relative mode that matches your controller.
+- If a relative knob moves in the wrong direction or steps too far: try another relative convention. `Relative · two’s complement` and `Relative · sign bit` share the positive half (1–63) and differ on 65–127; `Relative · centre 64` treats 64 as zero and 127 as +63.
+- If an absolute knob does nothing at first: it is waiting to pick up; move it until the Input monitor says **picked up** (cross the current value).
+- If pickup engages at the wrong point after changing a sound or preset: switch profile or re-select the FX target/track to re-arm pickup; the app also re-arms automatically on external mixer changes listed above.
 
 ## MIDI Learn
 
@@ -152,14 +200,14 @@ Pocket Remix Studio outputs through Chromium/Web Audio to the **OS default audio
 | A stem toggles twice or actions fire unexpectedly | Check for two inputs selected/connected? Only one input is listened to at a time by the app; disconnect unused network MIDI/virtual ports and reselect the LX25+. Check Learn overrides in the mapping editor. |
 | Note hangs after unplug/switch | Press **Panic** or wait 20 s; the stuck-note guard also fires on blur/disconnect. |
 | Virtual keys silent | The sampler needs a launched studio (Launch Studio) and an AudioContext running; load the demo or a track and keep the window focused. Without a captured sample it uses the built-in synth. |
-| Knob turns change values too fast | The app uses absolute CC values. If your preset sends endless/relative encoders, map them with Learn; relative-encoder interpretation is not implemented. |
+| Knob turns change values too fast or jump | If your preset sends endless/relative encoders, set **Knob encoder mode** to the matching relative convention. For absolute knobs and the fader, enable **Soft takeover**. The Input monitor shows relative deltas and pickup state. |
 | MIDI Learn captures the wrong message | Tap Learn again; the next useful message (CC/note/bend/pressure/program) wins. For the keyboard zone, press a white-key note. |
 | Desktop app opens blank | Make sure the build includes `index.html`, `css/`, `js/` and `desktop/` in app files; the app uses the secure `prs://app/index.html` protocol, not `file://`. |
 
 ## Not implemented (honest limits)
 
 - Physical LX25+ hardware verification (no unit available).
-- Relative/endless encoder modes, NRPN, 14-bit CC pairs, MPE, SysEx, MIDI clock/MTC sync, soft takeover (stored in profiles but not applied), LED feedback to the controller, and motorized fader support.
+- NRPN, 14-bit CC pairs, MPE, SysEx, MIDI clock/MTC sync, LED feedback to the controller, motorized fader support and configurable relative sensitivity (each relative detent is one CC-scale step).
 - Sending MIDI back to the controller (no MIDI Out mirroring).
 - More than one input at a time (the app listens to one selected input; auto-connect prefers the LX25+).
 - Per-stem MIDI pitch bend; pitch bend affects sampler voices only by default (assignable via Learn to other actions with the action dropdown, but value semantics are continuous 0–1 for non-pitch actions).

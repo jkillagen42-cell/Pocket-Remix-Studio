@@ -11,7 +11,7 @@ import {
   activeProfile, MIDI_PROFILE_FORMAT, LOGICAL_BY_ID, MIDI_ACTIONS, HARDWARE_PRESETS,
   messageToSource, resolveMessage, detectControllerPreset, learnAssignment,
   clearAssignment, displaySourceForLogical, sourceForLogical, sourceForVirtualControl,
-  formatSourceKey, parseSourceKey, StuckNoteGuard
+  formatSourceKey, parseSourceKey, StuckNoteGuard, ContinuousCcProcessor, ENCODER_MODE_IDS
 } from './midi-profiles.js';
 
 const PROFILE_KEY = 'prs_midi_profiles_v1';
@@ -30,6 +30,7 @@ export class MidiController {
     this.onMonitor = typeof opts.onMonitor === 'function' ? opts.onMonitor : () => {};
     this.onLearn = typeof opts.onLearn === 'function' ? opts.onLearn : () => {};
     this.onProfileSwitch = typeof opts.onProfileSwitch === 'function' ? opts.onProfileSwitch : () => {};
+    this.getCurrentValue = typeof opts.getCurrentValue === 'function' ? opts.getCurrentValue : null;
 
     this.profiles = this._loadProfiles();
     this.settings = this._loadSettings();
@@ -56,6 +57,12 @@ export class MidiController {
     this.pitchBend = 0;
     this.momentaryActive = new Map();
     this.guard = new StuckNoteGuard({ timeoutMs: 20000, maxActive: 24 });
+    this.continuous = new ContinuousCcProcessor({
+      getCurrentValue: (action, logical) => {
+        try { return this.getCurrentValue ? this.getCurrentValue(action, logical) : null; }
+        catch (_) { return null; }
+      }
+    });
   }
 
   _storage() {
@@ -67,7 +74,8 @@ export class MidiController {
       const raw = this._storage()?.getItem(PROFILE_KEY);
       if (raw) return normalizeProfiles(JSON.parse(raw));
     } catch (_) { /* fall through to defaults */ }
-    return defaultMidiProfiles();
+    // Normalize into fresh mutable copies (built-in defaults are frozen).
+    return normalizeProfiles(defaultMidiProfiles());
   }
   _loadSettings() {
     try {
@@ -117,7 +125,8 @@ export class MidiController {
         id: p.id, name: p.name, kind: p.kind, builtin: p.builtin,
         controllerPreset: p.controllerPreset, keyboardZone: p.keyboardZone,
         logicalActions: p.logicalActions, overrides: p.overrides,
-        programChangeSwitch: p.programChangeSwitch
+        programChangeSwitch: p.programChangeSwitch,
+        encoderMode: p.encoderMode || 'absolute', softTakeover: Boolean(p.softTakeover)
       })),
       activeProfileId: this.activeProfileId(),
       activeProfileName: profile?.name || '',
@@ -230,8 +239,10 @@ export class MidiController {
   }
 
   _attachInput(input) {
+    this.continuous.clearAll();
     input.onmidimessage = (event) => this._handleMidiData(event.data, input.id);
     input.onstatechange = () => {
+      this.continuous.clearAll();
       if (this._selectedInput?.id === input.id) {
         const closed = input.connection === 'closed' || input.state === 'disconnected';
         if (closed) {
@@ -251,6 +262,7 @@ export class MidiController {
     try { input.onmidimessage = null; } catch (_) { /* ignore */ }
     try { input.onstatechange = null; } catch (_) { /* ignore */ }
     if (this._selectedInput?.id === input.id) {
+      this.continuous.clearAll();
       this.panic('MIDI input changed');
       this.connected = false;
     }
@@ -259,6 +271,7 @@ export class MidiController {
   async reconnect() {
     if (!this.access) return this.init();
     this.error = '';
+    this.continuous.clearAll();
     if (this._selectedInput && (this._selectedInput.state === 'disconnected' || this._selectedInput.connection === 'closed')) {
       this._detachInput(this._selectedInput);
       this._selectedInput = null;
@@ -273,6 +286,7 @@ export class MidiController {
     if (!this.access) await this.init();
     if (!this.access) return this.getSnapshot();
     if (this._selectedInput) this._detachInput(this._selectedInput);
+    this.continuous.clearAll();
     const next = Array.from(this.access.inputs.values()).find((input) => input.id === id) || null;
     this._selectedInput = null;
     this.settings.inputId = next?.id || '';
@@ -314,6 +328,7 @@ export class MidiController {
     const next = this.profiles.find((p) => p.id === id);
     if (!next) return false;
     this.panic('profile switch');
+    this.continuous.clearAll();
     this.settings.activeProfileId = next.id;
     this.detectedPreset = null;
     this.saveSettings();
@@ -327,6 +342,7 @@ export class MidiController {
     const index = ((Number(value) || 0) % this.profiles.length + this.profiles.length) % this.profiles.length;
     const next = this.profiles[index];
     this.panic('program change profile switch');
+    this.continuous.clearAll();
     this.settings.activeProfileId = next.id;
     this.detectedPreset = null;
     this.saveSettings();
@@ -348,8 +364,35 @@ export class MidiController {
     const p = ['auto', '1', '4', '5'].includes(String(preset)) ? String(preset) : 'auto';
     profile.controllerPreset = p;
     if (p === 'auto') this.detectedPreset = null;
+    this.continuous.clearAll();
     this.saveProfiles();
     this._notify(true);
+  }
+
+  setEncoderMode(mode) {
+    const profile = this.activeProfile();
+    if (!profile) return false;
+    const next = ENCODER_MODE_IDS.includes(mode) ? mode : 'absolute';
+    profile.encoderMode = next;
+    this.continuous.clearAll();
+    this.saveProfiles();
+    this._notify(true);
+    return true;
+  }
+
+  setSoftTakeover(flag) {
+    const profile = this.activeProfile();
+    if (!profile) return false;
+    profile.softTakeover = Boolean(flag);
+    this.continuous.clearAll();
+    this.saveProfiles();
+    this._notify(true);
+    return true;
+  }
+
+  /** Re-arm relative accumulators and soft-takeover pickup after external state changes. */
+  resetContinuous() {
+    this.continuous.clearAll();
   }
 
   setAction(logical, actionId) {
@@ -357,6 +400,7 @@ export class MidiController {
     const profile = this.activeProfile();
     if (!profile) return false;
     profile.logicalActions[logical] = actionId;
+    this.continuous.clearAll();
     this.saveProfiles();
     this._notify(true);
     return true;
@@ -371,6 +415,7 @@ export class MidiController {
     current.keyboardZone = { ...(defaults ? defaults.keyboardZone : { low: 48, high: 72 }) };
     current.controllerPreset = current.kind === 'lx25' ? 'auto' : '1';
     this.detectedPreset = null;
+    this.continuous.clearAll();
     this.panic('mappings reset');
     this.saveProfiles();
     this._notify(true);
@@ -402,6 +447,7 @@ export class MidiController {
     if (profile.builtin) return { ok: false, error: 'Built-in profiles cannot be deleted. Create a new profile from one instead.' };
     if (this.profiles.length <= 1) return { ok: false, error: 'Keep at least one profile.' };
     this.profiles = this.profiles.filter((p) => p.id !== id);
+    this.continuous.clearProfile(id);
     if (this.settings.activeProfileId === id) {
       this.settings.activeProfileId = this.profiles[0].id;
       this.detectedPreset = null;
@@ -458,6 +504,7 @@ export class MidiController {
     const next = clearAssignment(profile, logical);
     const i = this.profiles.findIndex((p) => p.id === profile.id);
     if (i >= 0) this.profiles[i] = next;
+    this.continuous.forgetLogical(logical);
     this.saveProfiles();
     this._notify(true);
     return true;
@@ -475,6 +522,7 @@ export class MidiController {
   importConfig(config) {
     if (!config || typeof config !== 'object') return false;
     this.panic('MIDI config import');
+    this.continuous.clearAll();
     this.profiles = normalizeProfiles(config.profiles);
     this.settings = normalizeMidiSettings({ ...this.settings, ...config.settings, activeProfileId: config.activeProfileId || config.settings?.activeProfileId || this.settings.activeProfileId });
     if (!this.profiles.some((p) => p.id === this.settings.activeProfileId)) this.settings.activeProfileId = this.profiles[0].id;
@@ -539,6 +587,7 @@ export class MidiController {
       presetUsed: null,
       via: '',
       phase: null,
+      continuous: null,
       text: ''
     };
     return base;
@@ -551,7 +600,20 @@ export class MidiController {
     let tail = '';
     if (entry.filtered) tail = ' · filtered by channel';
     else if (entry.learn) tail = ` · LEARN → ${entry.logical || '…'}`;
-    else if (entry.matched) tail = ` → ${entry.logical}${entry.action ? ` · ${entry.action}` : ''}`;
+    else if (entry.matched) {
+      tail = ` → ${entry.logical}${entry.action ? ` · ${entry.action}` : ''}`;
+      if (entry.continuous) {
+        if (entry.continuous.relative) {
+          tail += ` · relative ${entry.continuous.delta > 0 ? '+' : ''}${entry.continuous.delta}`;
+        } else if (entry.continuous.phase === 'waiting') {
+          tail += ' · waiting to pick up';
+        } else if (entry.continuous.phase === 'pickup') {
+          tail += ' · picked up';
+        } else if (entry.continuous.phase === 'limit') {
+          tail += ' · at limit';
+        }
+      }
+    }
     else if (entry.sourceKey) tail = ' · unmapped';
     entry.text = base + tail;
     this.monitor.push(entry);
@@ -679,11 +741,36 @@ export class MidiController {
     }
 
     if (message.type === 'cc' || message.type === 'pressure') {
-      const raw = message.type === 'pressure' ? (message.value ?? 0) : (message.value ?? 0);
-      const value01 = clamp(raw / 127, 0, 1);
+      const raw = message.value ?? 0;
+      let processed = null;
+      if (message.type === 'cc' && !simulated && actionMeta?.continuous) {
+        const isKnob = /^knob[1-8]$/.test(resolved.logical || '');
+        const isFader = resolved.logical === 'fader1';
+        if (isKnob || isFader) {
+          const relative = isKnob && profile.encoderMode && profile.encoderMode !== 'absolute';
+          const softTakeover = !relative && Boolean(profile.softTakeover);
+          if (relative || softTakeover) {
+            processed = this.continuous.process({
+              profileId: profile.id,
+              logical: resolved.logical,
+              action: resolved.action,
+              rawValue: raw,
+              encoderMode: profile.encoderMode || 'absolute',
+              relative,
+              softTakeover
+            });
+          }
+        }
+      }
       if (actionMeta?.continuous) {
-        this._dispatch(resolved, message, null, { simulated });
-        entry.phase = 'move';
+        if (processed && !processed.dispatch) {
+          // Waiting for soft-takeover pickup, a zero relative step, or at the accumulator limit:
+          // keep the monitor entry, but do not touch the parameter yet.
+          entry.phase = processed.phase;
+        } else {
+          this._dispatch(resolved, message, null, { simulated, continuous: processed }, processed ? processed.value01 : undefined);
+          entry.phase = processed ? processed.phase : 'move';
+        }
       } else if (actionMeta?.momentary) {
         const key = `${resolved.key}@${profile.id}`;
         if (raw > 0) {
@@ -706,30 +793,38 @@ export class MidiController {
         this._dispatch(resolved, message, 'on', { simulated });
         entry.phase = 'on';
       }
-      this._recordMonitor(entry, { matched: true, logical: resolved.logical, action: resolved.action, sourceKey: resolved.key, presetUsed: resolved.presetUsed, via: resolved.via, phase: entry.phase });
+      this._recordMonitor(entry, {
+        matched: true, logical: resolved.logical, action: resolved.action,
+        sourceKey: resolved.key, presetUsed: resolved.presetUsed, via: resolved.via,
+        phase: entry.phase, continuous: processed
+      });
       return;
     }
 
     this._recordMonitor(entry, {});
   }
 
-  _dispatch(resolved, message, phase, extra = {}) {
+  _dispatch(resolved, message, phase, extra = {}, explicitValue = undefined) {
     if (!resolved?.action || !MIDI_ACTIONS[resolved.action]) return;
     const meta = MIDI_ACTIONS[resolved.action];
     const src = messageToSource(message);
+    const hasExplicit = explicitValue !== undefined && explicitValue !== null && Number.isFinite(Number(explicitValue));
     let value;
-    if (meta.pitch || message.type === 'pitchbend') {
+    if (hasExplicit) {
+      value = Number(explicitValue);
+    } else if (meta.pitch || message.type === 'pitchbend') {
       value = message.type === 'pitchbend' ? clamp(message.value, -1, 1) : (src?.value01 ?? 0) * 2 - 1;
     } else {
       value = message.type === 'pitchbend' ? (message.value + 1) / 2 : (src?.value01 ?? 0);
     }
+    const effective01 = hasExplicit ? clamp(value, 0, 1) : (src?.value01 ?? 0);
     const payload = {
       logical: resolved.logical,
       action: resolved.action,
       value,
       rawValue: message.type === 'pitchbend' ? Math.round((message.value || 0) * 127)
         : (message.type === 'noteon' || message.type === 'noteoff') ? (message.velocity || 0) : (message.value ?? 0),
-      value01: src?.value01 ?? 0,
+      value01: effective01,
       phase: phase || null,
       channel: message.channel,
       cc: src?.cc ?? null,
@@ -744,6 +839,15 @@ export class MidiController {
       actionMeta: meta,
       timestamp: Date.now()
     };
+    if (extra.continuous) {
+      payload.continuous = extra.continuous;
+      payload.relative = Boolean(extra.continuous.relative);
+      payload.encoderMode = extra.continuous.encoderMode || null;
+      payload.delta = extra.continuous.delta ?? 0;
+      payload.pickup = Boolean(extra.continuous.pickup);
+      payload.engaged = Boolean(extra.continuous.engaged);
+      payload.takenOver = Boolean(extra.continuous.takenOver);
+    }
     try { this.onAction(resolved.action, value, payload); }
     catch (err) {
       this.error = `MIDI action error (${resolved.action}): ${err?.message || err}`;

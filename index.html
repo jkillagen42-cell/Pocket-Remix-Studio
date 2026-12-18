@@ -442,6 +442,15 @@
               <option value="auto">Auto-detect LX25+ preset</option>
             </select>
           </div>
+          <div class="form-row">
+            <label for="midiEncoderMode">Knob encoder mode</label>
+            <select id="midiEncoderMode" aria-label="Knob encoder mode"></select>
+            <p class="fineprint">Relative modes decode endless-encoder CCs for physical knobs driving continuous actions. The fader stays absolute. Find the signed-step convention that matches your controller and test with the Input monitor.</p>
+          </div>
+          <label class="switch-row midi-profile-switch">
+            <span><strong>Soft takeover</strong><small>Absolute knobs and the fader must cross the current value before they change it, preventing jumps when positions differ.</small></span>
+            <input id="midiSoftTakeover" type="checkbox">
+          </label>
           <div class="button-row">
             <button id="btnMidiProfileNew" class="mini-btn" type="button">New Profile</button>
             <button id="btnMidiProfileDelete" class="mini-btn ghost" type="button">Delete Profile</button>

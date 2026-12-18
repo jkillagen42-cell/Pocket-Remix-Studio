@@ -22,7 +22,13 @@ import {
   messageToSource,
   parseSourceKey,
   formatSourceKey,
-  StuckNoteGuard
+  StuckNoteGuard,
+  ENCODER_MODES,
+  ENCODER_MODE_IDS,
+  encoderModeLabel,
+  decodeRelativeDelta,
+  isRelativeEncoderMode,
+  ContinuousCcProcessor
 } from '../../js/midi-profiles.js';
 
 const studioProfile = () => defaultMidiProfiles()[0];
@@ -55,6 +61,14 @@ test('default profiles, logical actions and settings are internally consistent',
   assert.equal(settings.version, MIDI_PROFILE_FORMAT);
   assert.equal(settings.activeProfileId, 'lx25-studio');
   assert.equal(settings.channel, 'omni');
+  for (const p of profiles) {
+    assert.equal(p.encoderMode, 'absolute');
+    assert.equal(p.softTakeover, false);
+  }
+  assert.deepEqual([...ENCODER_MODE_IDS], ['absolute', 'relative-offset', 'relative-twos', 'relative-sign']);
+  assert.equal(ENCODER_MODES.length, 4);
+  assert.equal(encoderModeLabel('relative-offset'), ENCODER_MODES[1].label);
+  assert.equal(encoderModeLabel('nope'), ENCODER_MODES[0].label);
 });
 
 test('normalization clamps zones, rejects bad sources/actions and keeps defaults', () => {
@@ -63,13 +77,17 @@ test('normalization clamps zones, rejects bad sources/actions and keeps defaults
     controllerPreset: 'weird',
     keyboardZone: { low: 300, high: 1 },
     logicalActions: { pad1: 'not.an.action', pad2: 'sample.trigger:1' },
-    overrides: { pad1: 'bogus', pad2: 'cc:20@1', pad3: 'note:36@*' }
+    overrides: { pad1: 'bogus', pad2: 'cc:20@1', pad3: 'note:36@*' },
+    encoderMode: 'bogus-mode',
+    softTakeover: 1
   }]);
   assert.equal(out.length, 1);
   const p = out[0];
   assert.equal(p.name, 'Custom profile');
   assert.equal(p.kind, 'universal');
   assert.equal(p.controllerPreset, '1');
+  assert.equal(p.encoderMode, 'absolute');
+  assert.equal(p.softTakeover, true);
   assert.deepEqual(p.keyboardZone, { low: 103, high: 127 });
   assert.equal(p.logicalActions.pad1, defaultLogicalActions().pad1);
   assert.equal(p.logicalActions.pad2, 'sample.trigger:1');
@@ -84,6 +102,12 @@ test('normalization clamps zones, rejects bad sources/actions and keeps defaults
   assert.equal(normalizeMidiSettings({ channel: '99' }).channel, 'omni');
   assert.equal(normalizeMidiSettings({ channel: 0 }).channel, 'omni');
   assert.equal(normalizeMidiSettings({ activeProfileId: 'x' }).activeProfileId, 'x');
+  const relative = normalizeProfiles([{ encoderMode: 'relative-twos', softTakeover: true }])[0];
+  assert.equal(relative.encoderMode, 'relative-twos');
+  assert.equal(relative.softTakeover, true);
+  for (const mode of ENCODER_MODE_IDS) {
+    assert.equal(normalizeProfiles([{ encoderMode: mode }])[0].encoderMode, mode);
+  }
 });
 
 test('LX25+ hardware Preset 1/4/5 auto-detection handles ambiguous CC 84 and fader CCs', () => {
@@ -274,8 +298,7 @@ test('source display and virtual control sources', () => {
   assert.equal(noteSrc.value, 64 / 127);
 });
 
-test('StuckNoteGuard expires, steals the oldest note and panics cleanly', () => {
-  const guard = new StuckNoteGuard({ timeoutMs: 1000, maxActive: 2 });
+test('StuckNoteGuard expires, steals the oldest note and panics cleanly', () => {  const guard = new StuckNoteGuard({ timeoutMs: 1000, maxActive: 2 });
   let stolen = guard.noteOn(60, 1, 0, { action: 'synth.play' });
   assert.equal(stolen.length, 0);
   assert.equal(guard.size, 1);
@@ -299,4 +322,249 @@ test('StuckNoteGuard expires, steals the oldest note and panics cleanly', () => 
   assert.equal(all.length, 2);
   assert.equal(guard.size, 0);
   assert.equal(guard.expired(9999).length, 0);
+});
+
+
+
+test('relative encoder modes decode signed deltas unambiguously', () => {
+  assert.equal(decodeRelativeDelta('absolute', 65), null);
+  assert.equal(decodeRelativeDelta('unknown', 65), null);
+  assert.equal(isRelativeEncoderMode('absolute'), false);
+  for (const mode of ['relative-offset', 'relative-twos', 'relative-sign']) {
+    assert.equal(isRelativeEncoderMode(mode), true);
+  }
+
+  // Centre-64 offset (0x40 = 0, 0x41 = +1, 0x3F = -1).
+  assert.equal(decodeRelativeDelta('relative-offset', 64), 0);
+  assert.equal(decodeRelativeDelta('relative-offset', 65), 1);
+  assert.equal(decodeRelativeDelta('relative-offset', 63), -1);
+  assert.equal(decodeRelativeDelta('relative-offset', 127), 63);
+  assert.equal(decodeRelativeDelta('relative-offset', 0), -64);
+  assert.equal(decodeRelativeDelta('relative-offset', 999), 63);
+  assert.equal(decodeRelativeDelta('relative-offset', -5), -64);
+
+  // Two's complement for 1..63 positive, 65..127 negative, 64/0 = 0.
+  assert.equal(decodeRelativeDelta('relative-twos', 1), 1);
+  assert.equal(decodeRelativeDelta('relative-twos', 63), 63);
+  assert.equal(decodeRelativeDelta('relative-twos', 64), 0);
+  assert.equal(decodeRelativeDelta('relative-twos', 0), 0);
+  assert.equal(decodeRelativeDelta('relative-twos', 65), -63);
+  assert.equal(decodeRelativeDelta('relative-twos', 127), -1);
+
+  // Sign bit: 65 = -1 and 127 = -63; positive half matches 1..63.
+  assert.equal(decodeRelativeDelta('relative-sign', 1), 1);
+  assert.equal(decodeRelativeDelta('relative-sign', 63), 63);
+  assert.equal(decodeRelativeDelta('relative-sign', 64), 0);
+  assert.equal(decodeRelativeDelta('relative-sign', 0), 0);
+  assert.equal(decodeRelativeDelta('relative-sign', 65), -1);
+  assert.equal(decodeRelativeDelta('relative-sign', 127), -63);
+});
+
+test('ContinuousCcProcessor: relative accumulation seeds from the current action value without jumping', () => {
+  const values = new Map([['stem.volume:vocals', 0.5]]);
+  const proc = new ContinuousCcProcessor({ getCurrentValue: (action) => values.get(action) ?? null });
+  const step = (rawValue, extra = {}) => proc.process({
+    profileId: 'p1', logical: 'knob1', action: 'stem.volume:vocals',
+    rawValue, encoderMode: 'relative-offset', relative: true, ...extra
+  });
+
+  let r = step(65);
+  assert.equal(r.relative, true);
+  assert.equal(r.seeded, true);
+  assert.equal(r.delta, 1);
+  assert.equal(r.dispatch, true);
+  assert.equal(r.phase, 'up');
+  assert.equal(r.value01, 65 / 127, 'seed was round(0.5 * 127) = 64, then +1');
+
+  r = step(63);
+  assert.equal(r.delta, -1);
+  assert.equal(r.dispatch, true);
+  assert.equal(r.phase, 'down');
+  assert.equal(r.value01, 64 / 127);
+
+  r = step(64);
+  assert.equal(r.delta, 0);
+  assert.equal(r.dispatch, false);
+  assert.equal(r.phase, 'idle');
+  assert.equal(r.value01, 64 / 127);
+
+  // Unknown current value falls back to the centre seed (64).
+  const proc2 = new ContinuousCcProcessor();
+  r = proc2.process({
+    profileId: 'p', logical: 'knob2', action: 'mystery', rawValue: 1,
+    encoderMode: 'relative-twos', relative: true
+  });
+  assert.equal(r.seeded, true);
+  assert.equal(r.delta, 1);
+  assert.equal(r.value01, 65 / 127);
+
+  // Clamping at the top returns no dispatch/limit until the encoder turns back.
+  const proc3 = new ContinuousCcProcessor({ getCurrentValue: () => 1 });
+  r = proc3.process({
+    profileId: 'p', logical: 'knob1', action: 'stem.volume:vocals', rawValue: 65,
+    encoderMode: 'relative-offset', relative: true
+  });
+  assert.equal(r.delta, 1);
+  assert.equal(r.value01, 1);
+  assert.equal(r.dispatch, false);
+  assert.equal(r.phase, 'limit');
+  r = proc3.process({
+    profileId: 'p', logical: 'knob1', action: 'stem.volume:vocals', rawValue: 63,
+    encoderMode: 'relative-offset', relative: true
+  });
+  assert.equal(r.value01, 126 / 127);
+  assert.equal(r.dispatch, true);
+  assert.equal(r.phase, 'down');
+
+  // Different profiles keep independent accumulators and seeds.
+  const proc4 = new ContinuousCcProcessor({ getCurrentValue: () => 0.5 });
+  proc4.process({
+    profileId: 'a', logical: 'knob1', action: 'act', rawValue: 65,
+    encoderMode: 'relative-offset', relative: true
+  });
+  r = proc4.process({
+    profileId: 'b', logical: 'knob1', action: 'act', rawValue: 65,
+    encoderMode: 'relative-offset', relative: true
+  });
+  assert.equal(r.seeded, true);
+  assert.equal(r.value01, 65 / 127);
+  proc4.forgetLogical('knob1');
+  r = proc4.process({
+    profileId: 'a', logical: 'knob1', action: 'act', rawValue: 65,
+    encoderMode: 'relative-offset', relative: true
+  });
+  assert.equal(r.seeded, true);
+  proc4.clearProfile('a');
+  r = proc4.process({
+    profileId: 'a', logical: 'knob1', action: 'act', rawValue: 65,
+    encoderMode: 'relative-offset', relative: true
+  });
+  assert.equal(r.seeded, true);
+
+  // A new action on the same logical control seeds from that action's value.
+  let current = 0.5;
+  const proc5 = new ContinuousCcProcessor({ getCurrentValue: () => current });
+  proc5.process({
+    profileId: 'p', logical: 'knob1', action: 'stem.volume:vocals', rawValue: 65,
+    encoderMode: 'relative-offset', relative: true
+  });
+  current = 0.25;
+  r = proc5.process({
+    profileId: 'p', logical: 'knob1', action: 'stem.volume:drums', rawValue: 65,
+    encoderMode: 'relative-offset', relative: true
+  });
+  assert.equal(r.seeded, true);
+  assert.equal(r.value01, 33 / 127, '0.25 * 127 = 31.75 -> 32, then +1');
+
+  // Callback failures fall back to the centre seed instead of throwing.
+  const proc6 = new ContinuousCcProcessor({ getCurrentValue: () => { throw new Error('boom'); } });
+  r = proc6.process({
+    profileId: 'p', logical: 'knob1', action: 'x', rawValue: 65,
+    encoderMode: 'relative-offset', relative: true
+  });
+  assert.equal(r.value01, 65 / 127);
+});
+
+test('ContinuousCcProcessor: soft takeover waits for pickup, applies no jump, then moves normally', () => {
+  const target = { value: 0.82 }; // round(0.82 * 127) = 104
+  const proc = new ContinuousCcProcessor({ getCurrentValue: (action) => (action === 'stem.volume:vocals' ? target.value : null) });
+  const opts = {
+    profileId: 'p', logical: 'knob1', action: 'stem.volume:vocals',
+    encoderMode: 'absolute', relative: false, softTakeover: true
+  };
+
+  let r = proc.process({ ...opts, rawValue: 100 });
+  assert.equal(r.dispatch, false);
+  assert.equal(r.phase, 'waiting');
+  assert.equal(r.engaged, false);
+  assert.equal(r.targetRaw, 104);
+  assert.equal(r.value01, 0.82);
+
+  r = proc.process({ ...opts, rawValue: 103 });
+  assert.equal(r.phase, 'waiting');
+  assert.equal(r.dispatch, false);
+
+  r = proc.process({ ...opts, rawValue: 110 });
+  assert.equal(r.phase, 'pickup');
+  assert.equal(r.pickup, true);
+  assert.equal(r.engaged, true);
+  assert.equal(r.dispatch, false, 'crossing the target picks up without applying a jump');
+  assert.equal(r.value01, 0.82);
+
+  r = proc.process({ ...opts, rawValue: 111 });
+  assert.equal(r.phase, 'move');
+  assert.equal(r.dispatch, true);
+  assert.equal(r.takenOver, true);
+  assert.equal(r.value01, 111 / 127);
+
+  // Starting exactly on the target value engages immediately with no dispatch.
+  const proc2 = new ContinuousCcProcessor({ getCurrentValue: () => 0.5 }); // 63.5 -> targetRaw 64
+  r = proc2.process({ ...opts, rawValue: 64 });
+  assert.equal(r.phase, 'pickup');
+  assert.equal(r.dispatch, false);
+  assert.equal(r.engaged, true);
+  assert.equal(r.value01, 0.5);
+  r = proc2.process({ ...opts, rawValue: 65 });
+  assert.equal(r.dispatch, true);
+  assert.equal(r.value01, 65 / 127);
+
+  // Downward crossing from above the target.
+  const proc3 = new ContinuousCcProcessor({ getCurrentValue: () => 0.25 }); // 31.75 -> targetRaw 32
+  r = proc3.process({ ...opts, rawValue: 50 });
+  assert.equal(r.phase, 'waiting');
+  r = proc3.process({ ...opts, rawValue: 31 });
+  assert.equal(r.phase, 'pickup');
+  assert.equal(r.dispatch, false);
+  assert.equal(r.value01, 0.25);
+  r = proc3.process({ ...opts, rawValue: 30 });
+  assert.equal(r.dispatch, true);
+  assert.equal(r.value01, 30 / 127);
+
+  // Target at the bottom edge: pickup only when the control reaches 0.
+  const proc4 = new ContinuousCcProcessor({ getCurrentValue: () => 0 });
+  r = proc4.process({ ...opts, rawValue: 10 });
+  assert.equal(r.phase, 'waiting');
+  r = proc4.process({ ...opts, rawValue: 0 });
+  assert.equal(r.phase, 'pickup');
+  assert.equal(r.dispatch, false);
+  r = proc4.process({ ...opts, rawValue: 1 });
+  assert.equal(r.dispatch, true);
+  assert.equal(r.value01, 1 / 127);
+
+  // Faders share the same gate when addressed through the fader logical control.
+  const faderProc = new ContinuousCcProcessor({ getCurrentValue: (action) => (action === 'master.volume' ? 0.85 : null) });
+  const faderOpts = { ...opts, logical: 'fader1', action: 'master.volume' };
+  r = faderProc.process({ ...faderOpts, rawValue: 20 });
+  assert.equal(r.phase, 'waiting');
+  assert.equal(r.targetRaw, Math.round(0.85 * 127));
+  r = faderProc.process({ ...faderOpts, rawValue: 110 });
+  assert.equal(r.phase, 'pickup');
+  assert.equal(r.dispatch, false);
+  r = faderProc.process({ ...faderOpts, rawValue: 112 });
+  assert.equal(r.dispatch, true);
+  assert.equal(r.value01, 112 / 127);
+
+  // Unknown target values bypass the gate rather than blocking the control.
+  const proc5 = new ContinuousCcProcessor();
+  r = proc5.process({ ...opts, action: 'unknown.action', rawValue: 77 });
+  assert.equal(r.dispatch, true);
+  assert.equal(r.phase, 'move');
+  assert.equal(r.value01, 77 / 127);
+  assert.equal(r.targetValue, null);
+
+  // Without soft takeover or relative mode the processor passes values straight through.
+  const proc6 = new ContinuousCcProcessor({ getCurrentValue: () => 0.82 });
+  r = proc6.process({ ...opts, softTakeover: false, rawValue: 10 });
+  assert.equal(r.dispatch, true);
+  assert.equal(r.value01, 10 / 127);
+  assert.equal(r.targetRaw, null);
+
+  // Toggling the mode resets pickup state.
+  const proc7 = new ContinuousCcProcessor({ getCurrentValue: () => 0.5 });
+  proc7.process({ ...opts, rawValue: 10 });
+  r = proc7.process({ ...opts, rawValue: 64 });
+  assert.equal(r.phase, 'pickup');
+  proc7.clearAll();
+  r = proc7.process({ ...opts, rawValue: 10 });
+  assert.equal(r.phase, 'waiting');
 });

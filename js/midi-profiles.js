@@ -23,6 +23,212 @@ export const HARDWARE_PRESETS = Object.freeze([
   { id: '5', label: 'Preset 5 · Learn Friendly 2' }
 ]);
 
+/**
+ * How incoming knob CC values are interpreted. Absolute knobs use the CC value
+ * directly; relative modes treat each message as a signed movement for endless
+ * encoders. Relative modes only apply to physical knob CCs that drive
+ * continuous actions; virtual sliders stay absolute.
+ */
+export const ENCODER_MODES = Object.freeze([
+  {
+    id: 'absolute',
+    label: 'Absolute (0–127)',
+    hint: 'Knob CC 0–127 sets the amount directly.'
+  },
+  {
+    id: 'relative-offset',
+    label: 'Relative · centre 64 (65 = +1, 63 = −1)',
+    hint: 'Delta = CC value − 64, so 64 is no movement and 65–127/1–63 step up/down.'
+  },
+  {
+    id: 'relative-twos',
+    label: 'Relative · two’s complement (1 = +1, 127 = −1)',
+    hint: '1–63 = +1…+63; 65–127 = −63…−1; 64/0 = no movement.'
+  },
+  {
+    id: 'relative-sign',
+    label: 'Relative · sign bit (1 = +1, 65 = −1)',
+    hint: '1–63 = +1…+63; 65–127 = −1…−63; 64/0 = no movement.'
+  }
+]);
+export const ENCODER_MODE_IDS = Object.freeze(ENCODER_MODES.map((m) => m.id));
+
+export function encoderModeLabel(mode) {
+  return ENCODER_MODES.find((m) => m.id === mode)?.label || ENCODER_MODES[0].label;
+}
+
+/**
+ * Decode one relative-encoder CC value into a signed step count.
+ * Returns null when the mode is absolute (or unknown).
+ */
+export function decodeRelativeDelta(mode, rawValue) {
+  const raw = Math.max(0, Math.min(127, Math.round(Number(rawValue) || 0)));
+  if (mode === 'relative-offset') return raw - 64;
+  if (mode === 'relative-twos') {
+    if (raw === 0 || raw === 64) return 0;
+    return raw < 64 ? raw : raw - 128;
+  }
+  if (mode === 'relative-sign') {
+    if (raw === 0 || raw === 64) return 0;
+    return raw < 64 ? raw : -(raw - 64);
+  }
+  return null;
+}
+
+export function isRelativeEncoderMode(mode) {
+  return mode === 'relative-offset' || mode === 'relative-twos' || mode === 'relative-sign';
+}
+
+/**
+ * Stateful CC processor for endless knobs (relative modes) and absolute
+ * knobs/faders (soft takeover). Pure logic: no Web MIDI or DOM dependencies,
+ * so the routing behavior is unit-tested in Node.
+ *
+ * - Relative mode accumulates signed deltas into a 0–127 CC-scale value per
+ *   profile/logical control and seeds the first accumulator from the current
+ *   action value, so the first detent never jumps.
+ * - Soft takeover suppresses absolute values until the physical controller
+ *   crosses the current action value, then engages without applying a jump.
+ * - State is cleared on profile/mapping/preset/device changes and whenever the
+ *   app applies external mixer state (undo, preset, session, FX target change).
+ */
+export class ContinuousCcProcessor {
+  constructor({ getCurrentValue = () => null } = {}) {
+    this.getCurrentValue = typeof getCurrentValue === 'function' ? getCurrentValue : () => null;
+    this.states = new Map();
+  }
+
+  _key(profileId, logical) {
+    return `${profileId || 'profile'}:${logical}`;
+  }
+
+  clearAll() {
+    this.states.clear();
+  }
+
+  clearProfile(profileId) {
+    const prefix = `${profileId || 'profile'}:`;
+    for (const key of Array.from(this.states.keys())) {
+      if (key.startsWith(prefix)) this.states.delete(key);
+    }
+  }
+
+  forgetLogical(logical) {
+    const suffix = `:${logical}`;
+    for (const key of Array.from(this.states.keys())) {
+      if (key.endsWith(suffix)) this.states.delete(key);
+    }
+  }
+
+  _seedValue(action, logical) {
+    let value;
+    try { value = this.getCurrentValue(action, logical); }
+    catch (_) { value = null; }
+    const n = Number(value);
+    return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : null;
+  }
+
+  process({
+    profileId = '',
+    logical,
+    action,
+    rawValue,
+    encoderMode = 'absolute',
+    relative = false,
+    softTakeover = false
+  } = {}) {
+    const raw = Math.max(0, Math.min(127, Math.round(Number(rawValue) || 0)));
+    const modeKey = relative ? encoderMode : (softTakeover ? 'absolute-takeover' : 'absolute');
+    const key = this._key(profileId, logical);
+    let state = this.states.get(key);
+    if (!state || state.action !== action || state.mode !== modeKey) {
+      state = {
+        action, mode: modeKey,
+        engaged: !relative && !softTakeover,
+        prevRaw: null, accumulator: null
+      };
+      this.states.set(key, state);
+    }
+
+    if (relative) {
+      const delta = decodeRelativeDelta(encoderMode, raw) ?? 0;
+      let seeded = false;
+      if (state.accumulator == null) {
+        const seed = this._seedValue(action, logical);
+        state.accumulator = seed == null ? 64 : Math.round(seed * 127);
+        seeded = true;
+      }
+      const prev = state.accumulator;
+      const next = Math.max(0, Math.min(127, prev + delta));
+      state.accumulator = next;
+      const changed = next !== prev;
+      let phase = delta > 0 ? 'up' : delta < 0 ? 'down' : 'idle';
+      if (!changed && delta !== 0) phase = 'limit';
+      return {
+        relative: true, encoderMode, delta, rawValue: raw, value01: next / 127,
+        dispatch: changed, changed, phase, seeded,
+        pickup: false, engaged: true, takenOver: false,
+        targetValue: null, targetRaw: null
+      };
+    }
+
+    if (softTakeover) {
+      const targetSeed = this._seedValue(action, logical);
+      if (targetSeed == null) {
+        // Unknown target value: do not block the control; apply directly.
+        state.engaged = true;
+        state.prevRaw = raw;
+        return {
+          relative: false, encoderMode, delta: 0, rawValue: raw, value01: raw / 127,
+          dispatch: true, changed: true, phase: 'move', seeded: false,
+          pickup: false, engaged: true, takenOver: false,
+          targetValue: null, targetRaw: null
+        };
+      }
+      const targetRaw = Math.max(0, Math.min(127, Math.round(targetSeed * 127)));
+      const base = {
+        relative: false, encoderMode, delta: 0, rawValue: raw,
+        targetValue: targetSeed, targetRaw
+      };
+      if (state.engaged) {
+        state.prevRaw = raw;
+        return {
+          ...base, value01: raw / 127, dispatch: true, changed: true, phase: 'move',
+          seeded: false, pickup: false, engaged: true, takenOver: true
+        };
+      }
+      const prevRaw = state.prevRaw;
+      state.prevRaw = raw;
+      const equal = raw === targetRaw;
+      const crossed = prevRaw != null && (
+        (prevRaw < targetRaw && raw >= targetRaw) ||
+        (prevRaw > targetRaw && raw <= targetRaw)
+      );
+      if (equal || crossed) {
+        state.engaged = true;
+        // Pickup applies the current action value (no jump); the next message moves from there.
+        return {
+          ...base, value01: targetSeed, dispatch: false, changed: false, phase: 'pickup',
+          seeded: false, pickup: true, engaged: true, takenOver: true
+        };
+      }
+      return {
+        ...base, value01: targetSeed, dispatch: false, changed: false, phase: 'waiting',
+        seeded: false, pickup: false, engaged: false, takenOver: false
+      };
+    }
+
+    state.engaged = true;
+    state.prevRaw = raw;
+    return {
+      relative: false, encoderMode, delta: 0, rawValue: raw, value01: raw / 127,
+      dispatch: true, changed: true, phase: 'move', seeded: false,
+      pickup: false, engaged: true, takenOver: false,
+      targetValue: null, targetRaw: null
+    };
+  }
+}
+
 export const LX25_KNOB_CCS = Object.freeze({
   '1': Object.freeze([74, 71, 5, 84, 78, 76, 77, 10]),
   '4': Object.freeze([89, 90, 96, 97, 116, 117, 118, 119]),
@@ -229,6 +435,7 @@ export function normalizeProfile(input, index = 0) {
     keyboardZone: normalizeKeyboardZone(input?.keyboardZone),
     programChangeSwitch: input?.programChangeSwitch !== false,
     softTakeover: Boolean(input?.softTakeover),
+    encoderMode: ENCODER_MODE_IDS.includes(input?.encoderMode) ? input.encoderMode : 'absolute',
     enabled: input?.enabled !== false
   };
 }
@@ -260,22 +467,26 @@ export function defaultMidiProfiles() {
     profile({
       id: 'lx25-studio', name: 'LX25+ Studio', kind: 'lx25', builtin: true,
       controllerPreset: 'auto', logicalActions: defaultLogicalActions(), overrides: {},
-      keyboardZone: { ...DEFAULT_KEYBOARD_ZONE }, programChangeSwitch: true, softTakeover: false, enabled: true
+      keyboardZone: { ...DEFAULT_KEYBOARD_ZONE }, programChangeSwitch: true, softTakeover: false,
+      encoderMode: 'absolute', enabled: true
     }),
     profile({
       id: 'lx25-live', name: 'LX25+ Live Remix', kind: 'lx25', builtin: true,
       controllerPreset: 'auto', logicalActions: liveActions(), overrides: {},
-      keyboardZone: { ...DEFAULT_KEYBOARD_ZONE }, programChangeSwitch: true, softTakeover: false, enabled: true
+      keyboardZone: { ...DEFAULT_KEYBOARD_ZONE }, programChangeSwitch: true, softTakeover: false,
+      encoderMode: 'absolute', enabled: true
     }),
     profile({
       id: 'lx25-sampler', name: 'LX25+ Sampler', kind: 'lx25', builtin: true,
       controllerPreset: 'auto', logicalActions: samplerActions(), overrides: {},
-      keyboardZone: { ...DEFAULT_KEYBOARD_ZONE }, programChangeSwitch: true, softTakeover: false, enabled: true
+      keyboardZone: { ...DEFAULT_KEYBOARD_ZONE }, programChangeSwitch: true, softTakeover: false,
+      encoderMode: 'absolute', enabled: true
     }),
     profile({
       id: 'universal', name: 'Universal MIDI', kind: 'universal', builtin: true,
       controllerPreset: '1', logicalActions: defaultLogicalActions(), overrides: {},
-      keyboardZone: { ...DEFAULT_KEYBOARD_ZONE }, programChangeSwitch: true, softTakeover: false, enabled: true
+      keyboardZone: { ...DEFAULT_KEYBOARD_ZONE }, programChangeSwitch: true, softTakeover: false,
+      encoderMode: 'absolute', enabled: true
     })
   ];
 }
