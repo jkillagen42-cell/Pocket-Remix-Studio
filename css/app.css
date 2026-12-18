@@ -588,6 +588,7 @@ input[type="range"]:focus-visible { outline: 2px solid var(--cyan); outline-offs
 .ai-queue { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 
 /* ---------- Stem cache ---------- */
+.list-search-row { margin-top: 8px; }
 .cache-summary { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 10px; }
 .cache-stat { display: flex; flex-direction: column; gap: 2px; padding: 10px 11px; border-radius: 13px; background: rgba(4, 7, 12, 0.5); border: 1px solid var(--line); min-width: 0; }
 .cache-stat.total { border-color: rgba(57, 213, 242, 0.22); background: rgba(57, 213, 242, 0.06); }
@@ -596,6 +597,9 @@ input[type="range"]:focus-visible { outline: 2px solid var(--cyan); outline-offs
 .cache-stat-detail { color: var(--muted); font-size: 10.5px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cache-item { align-items: flex-start; }
 .cache-item .list-main span.cache-ref { color: var(--amber); font-size: 10px; }
+.cache-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.cache-filters .chip-btn { min-height: 32px; padding: 0 10px; font-size: 10.5px; }
+.cache-filters .cache-sort-btn { margin-left: auto; }
 .secondary-btn.danger { color: #ffc7cd; border-color: rgba(255, 75, 92, 0.3); background: rgba(255, 75, 92, 0.08); }
 
 /* ---------- Spotify ---------- */

@@ -6,6 +6,72 @@ export function normalizeCacheHash(value) {
   return String(value || '').trim().toLowerCase();
 }
 
+export function normalizeSearchQuery(value) {
+  return String(value ?? '').trim().toLowerCase();
+}
+
+/** Case-insensitive substring search across any supplied names, filenames/paths or hash values. */
+export function matchesSearchQuery(query, values) {
+  const needle = normalizeSearchQuery(query);
+  if (!needle) return true;
+  const list = Array.isArray(values) ? values : [values];
+  for (const value of list) {
+    if (value === null || value === undefined) continue;
+    if (String(value).toLowerCase().includes(needle)) return true;
+  }
+  return false;
+}
+
+/** Offline Library and Server Music Library rows: song name, filename/path or hash prefix. */
+export function libraryItemMatchesSearch(item, query) {
+  if (!normalizeSearchQuery(query)) return true;
+  if (!item || typeof item !== 'object') return false;
+  return matchesSearchQuery(query, [item.name, item.path, item.hash]);
+}
+
+/** Stem-cache rows: song name, filename/path and full hash or 20-char hash prefix. */
+export function cacheRowMatchesSearch(row, query) {
+  if (!normalizeSearchQuery(query)) return true;
+  if (!row || typeof row !== 'object') return false;
+  const fields = [row.title, row.hash, row.hashPrefix];
+  if (row.offline) fields.push(row.offline.name, row.offline.hash);
+  if (Array.isArray(row.serverEntries)) {
+    for (const entry of row.serverEntries) {
+      if (!entry || typeof entry !== 'object') continue;
+      fields.push(entry.name, entry.hash, entry.hashPrefix, entry.libraryPath, entry.serverPath);
+    }
+  }
+  return matchesSearchQuery(query, fields);
+}
+
+export const CACHE_FILTERS = ['all', 'offline', 'server', 'both', 'referenced'];
+
+export function normalizeCacheFilter(value) {
+  const raw = String(value || '').trim().toLowerCase();
+  return CACHE_FILTERS.includes(raw) ? raw : 'all';
+}
+
+export function cacheRowMatchesFilter(row, filter = 'all', references = null) {
+  const f = normalizeCacheFilter(filter);
+  if (f === 'all') return true;
+  if (!row) return false;
+  const hasOffline = Boolean(row.offline);
+  const hasServer = Array.isArray(row.serverEntries) && row.serverEntries.length > 0;
+  if (f === 'offline') return hasOffline && !hasServer;
+  if (f === 'server') return !hasOffline && hasServer;
+  if (f === 'both') return hasOffline && hasServer;
+  return hasCacheReferences(references);
+}
+
+/** Largest cache first; ties stay alphabetical by title/key. Returns a new array. */
+export function sortCacheRowsLargestFirst(rows) {
+  const list = Array.isArray(rows) ? rows.slice() : [];
+  list.sort((a, b) => cacheByteCount(b?.totalBytes) - cacheByteCount(a?.totalBytes)
+    || String(a?.title || '').localeCompare(String(b?.title || ''), undefined, { sensitivity: 'base' })
+    || String(a?.key || '').localeCompare(String(b?.key || '')));
+  return list;
+}
+
 /** Full SHA-256 hashes match exactly; a server cache prefix (20 hex chars) matches its full hash. */
 export function hashesMatch(a, b) {
   const x = normalizeCacheHash(a);

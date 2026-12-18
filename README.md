@@ -63,6 +63,7 @@ Connect a Nektar **Impact LX25+** over USB (Pad Map 1; hardware Presets 1/4/5 ar
 - **Remix sessions**: save/reload mixer state, FX racks, tempo, pitch, BPM grid, active loop, hot cues, pad layout, mode and track reference.
 - **Offline Library**: imported source audio is copied to IndexedDB so saved sessions can reload after a restart. Stems are recomputed locally (Instant) or re-fetched from the local server cache (Neural).
 - **Stem cache management & cleanup** (Music → Stem cache): offline audio and server cached stems are listed per song by content hash, with offline/server/total sizes, reference warnings for saved sessions, live-project songs and the loaded track, per-song **Delete** and **Clear all cached stems**. Deleting never touches original files or rewrites session/project `stemCache` hash links; the server cache is cleared only when online, and queued jobs are kept.
+- **Music library & cache search and filters**: search fields above the Offline Library, Server Music Library and Stem cache filter rows by song name, filename/path or hash prefix. The Stem cache panel adds **All**, **Offline only**, **Server only**, **Both** and **Referenced** filter chips plus a **Largest first** sort toggle; filters combine with the search and are view-only, leaving cache totals, deletions and saved hash links unchanged.
 - **Local Demucs server (optional)**: neural four-stem separation with Meta's open-source `htdemucs` on your Windows/Linux PC, RTX 3060 Ti or RTX 2070. Queue upcoming files; the server caches by content hash so re-import is instant.
 - **Spotify (official playback only)**: PKCE login with your own free Client ID, playlist/liked/search browsing, official playback control, device selection and optional in-browser Web Playback SDK. Spotify audio is **not** remixed.
 
@@ -124,6 +125,7 @@ No client secret is stored. OAuth uses Authorization Code + PKCE in the browser.
 | Offline WAV export | Verified | Real OfflineAudioContext bounce on iPhone WebKit: 19.2 s stereo WAV (3,686,444 bytes) in roughly 1–2 s; exported through the UI to Sessions with Download. |
 | Sessions + Offline Library | Verified | Saved/reloaded session state; imported a WAV, split it into four stems, stored the source in IndexedDB, and reloaded it from the Offline Library in 308 ms. |
 | Stem cache management & cleanup | Automated with mocked/seeded caches; real PC cache still needs a manual check | Music → Stem cache merges offline audio and server caches by content hash (including legacy 20-char prefixes), shows sizes, warns about saved-session/project/loaded-track references and supports per-song Delete and Clear all. Server exposes `GET/DELETE /api/cache` and `DELETE /api/cache/{id}`; project/session hash links are kept. Covered by Node, Python and Chromium E2E tests without PyTorch/Demucs; live Demucs cache population/cleanup and deleting real stems on the target PCs are unverified. |
+| Music library & cache search and filters | Automated with mocked/seeded libraries | Search fields filter the Offline Library, Server Music Library and Stem cache by song name, filename/path or hash prefix (case-insensitive). Stem cache chips filter All / Offline only / Server only / Both / Referenced, and **Largest first** sorts by total cache size. E2E covers live filtering, empty states, combined search + chip filters and sort toggling with mocked server data and seeded offline metadata; real iPhone keyboard/VoiceOver input and real PC server files are not hands-on tested. |
 | Multi-song projects + scene chains | Automated on demo references; real-file switching needs a manual check | Project songs & scenes UI plus Project MIDI actions are covered by Node tests and Chromium E2E: scene capture/launch, two-song switching, `.prs.json` v3 round-trip with `stemCache` hints and reload persistence. Switching songs whose audio is in the Offline Library or on the local server is not E2E-tested, and no physical LX25+ was available. |
 | Instant DSP stem split | Working, heuristic | Verified end-to-end on an imported WAV (48 kHz, 19.2 s). Center/band/transient heuristics are not AI; expect bleed. |
 | Neural Demucs server (htdemucs) | Implemented, requires your PC | Needs Python + PyTorch CUDA + Demucs + FFmpeg on the PC. Not executed on your PCs here. |
@@ -180,7 +182,7 @@ server/main.py             optional FastAPI + Demucs server
 server/README.md           local server setup, API and troubleshooting
 docs/MIDI_GUIDE.md         LX25+ mapping, profiles, Learn, panic and desktop routing
 docs/HARDWARE_COMPATIBILITY.md  target-PC, audio-stack and controller compatibility report
-docs/RELEASE_NOTES.md      v2.5.0 and earlier changes, verification and limits
+docs/RELEASE_NOTES.md      v2.6.0 and earlier changes, verification and limits
 docs/RESEARCH.md             technical research, sources and trade-offs
 docs/PROJECT_STATUS.md       verified progress, known issues, unfinished checks, code map
 docs/TESTING.md              browser tests, manual iPhone checklist and server checks
@@ -189,7 +191,7 @@ tests/index.html              browser-run automated tests (open /tests/ on the s
 tests/run-tests.js            helper, BPM, demo, instant-split and FX-rack checks
 tests/node/midi-profiles.test.mjs  Node unit tests for MIDI routing/profiles/Learn/guard
 tests/node/ios-bridge.test.mjs     Node unit tests for the iOS bridge/Core MIDI shim and packet parsing
-tests/node/cache-utils.test.mjs    Node unit tests for cache hash/reference/merge helpers
+tests/node/cache-utils.test.mjs    Node unit tests for cache hash/reference/merge/search/filter/sort helpers
 tests/e2e/run-e2e.mjs        headless Chromium E2E for DSP + desktop/MIDI + mocked iOS shell + stem-cache flows
 tests/server/test_server.py  Python API tests for the optional local server
 .github/workflows/ci.yml     CI: unit tests, E2E, server tests, Linux/Windows builds, iOS simulator compile

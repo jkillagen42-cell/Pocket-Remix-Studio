@@ -1,3 +1,22 @@
+# Pocket Remix Studio v2.6.0 — Release Notes
+
+This release adds search and filters to the Music library and stem cache, making it quick to find a song, filename or hash prefix and to track down the largest caches.
+
+## What’s new
+
+- **Search fields**: Music now has a search field above the Offline Library, above the Server Music Library and above the Stem cache list. Each filters rows live (case-insensitive substring) by song name, filename/path or hash prefix; offline audio can be found by its content hash prefix, server files by folder/filename, and stem-cache rows by title, offline/server filenames or full/20-character hash prefixes. The library counts show `N of M` while a search is active, and an empty-state note appears when nothing matches; clearing the field restores every row.
+- **Stem cache filter chips**: the Stem cache panel gains **All**, **Offline only**, **Server only**, **Both** and **Referenced** chips. They combine with the search field, keep the existing size cards showing full cache totals, and use the same saved-session/project/loaded-track reference detection as the delete warnings. The active chip is exposed with `aria-pressed`.
+- **Largest-first sort**: a **Largest first** button toggles the cache list between alphabetical and largest-total-cache-first (offline + server bytes), with ties staying alphabetical. Summary cards and the Clear all/Delete actions keep using the full cache, not just the visible rows.
+- **No data changes**: search, filters and sort are view-only. They do not modify the Offline Library, server cache, saved sessions, projects or `.prs.json` files.
+
+## Verification and limits
+
+- **New tests**: Node unit tests (`tests/node/cache-utils.test.mjs`) cover search query normalization/matching for library and cache rows, filter-chip decisions, invalid filter fallback, and non-mutating largest-first sorting with ties. Chromium E2E adds live search checks for all three lists (name, filename/path, hash prefix and empty state), chip filtering (including combined search + filter), largest-first toggling and reset back to the default view before the cleanup flow. The earlier mocked stem-cache E2E page also had its startup overlay handled so the Music tab can be opened reliably.
+- **Not run here**: the E2E search/filter checks use mocked server library/cache data and seeded offline metadata, not a real PC Demucs cache or IndexedDB audio. Search/filter behavior on a physical iPhone keyboard and VoiceOver text-entry remains unverified; real Demucs cache cleanup on the target Windows/Linux PCs still needs a hands-on check. Desktop binaries remain unsigned/unrun on target PCs, the native iOS shell still needs Xcode/iPhone validation, and no physical LX25+ or Spotify account was available.
+- All v2.5.0/v2.4.0/v2.3.0/v2.2.0/v2.1.0/v2.0.0 limits remain.
+
+---
+
 # Pocket Remix Studio v2.5.0 — Release Notes
 
 This release adds stem-cache management and cleanup: one per-song view of offline audio and server cached stems, reference warnings before removing audio, and safe per-entry or clear-all cleanup that keeps project and session hash links.

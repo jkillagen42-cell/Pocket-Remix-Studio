@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   normalizeCacheHash, hashesMatch, trackMatchesCacheRef, findCacheReferences,
-  hasCacheReferences, describeCacheReferences, combineCacheEntries, cacheTargetFromRow
+  hasCacheReferences, describeCacheReferences, combineCacheEntries, cacheTargetFromRow,
+  normalizeSearchQuery, matchesSearchQuery, libraryItemMatchesSearch, cacheRowMatchesSearch,
+  cacheRowMatchesFilter, normalizeCacheFilter, sortCacheRowsLargestFirst, CACHE_FILTERS
 } from '../../js/cache-utils.js';
 
 const HASH_A = 'a'.repeat(64);
@@ -116,4 +118,97 @@ test('cache rows merge offline audio with every matching server cache by content
   assert.deepEqual(combineCacheEntries([], [{ name: 'Missing id' }]), []);
   assert.deepEqual(combineCacheEntries([{ id: 'local:empty', name: 'No hash' }], [{ id: 'srv-x', name: 'No hash', cacheBytes: 5 }])
     .map((row) => row.key), ['offline:local:empty', 'server:srv-x']);
+});
+
+test('library and cache search matches song names, filenames/paths and hash prefixes', () => {
+  assert.equal(normalizeSearchQuery('  Shared  '), 'shared');
+  assert.equal(normalizeSearchQuery(null), '');
+  assert.equal(matchesSearchQuery('', ['anything']), true);
+  assert.equal(matchesSearchQuery('shared', ['Shared Song', 'other']), true);
+  assert.equal(matchesSearchQuery('shared', null), false);
+  assert.equal(matchesSearchQuery('shared', ['Shared Song', null, undefined]), true);
+
+  const offline = { id: 'local:a:10', name: 'Shared Song', hash: HASH_A };
+  assert.equal(libraryItemMatchesSearch(offline, ''), true);
+  assert.equal(libraryItemMatchesSearch(offline, 'shared'), true);
+  assert.equal(libraryItemMatchesSearch(offline, PREFIX_A.slice(4, 14).toUpperCase()), true);
+  assert.equal(libraryItemMatchesSearch(offline, 'zzz'), false);
+  const serverItem = { name: 'Morning Take', path: 'sub/Morning Take.wav', ext: 'wav' };
+  assert.equal(libraryItemMatchesSearch(serverItem, 'morning take.wav'), true);
+  assert.equal(libraryItemMatchesSearch(serverItem, 'SUB/'), true);
+  assert.equal(libraryItemMatchesSearch(serverItem, 'night'), false);
+  assert.equal(libraryItemMatchesSearch(null, ''), true);
+  assert.equal(libraryItemMatchesSearch(null, 'x'), false);
+
+  const rows = combineCacheEntries(
+    [offline, { id: 'local:b:20', name: 'Offline Only', size: 20, hash: 'b'.repeat(64) }],
+    [
+      { id: 'srv-1', name: 'Shared Song', hash: HASH_A, hashPrefix: PREFIX_A, cacheBytes: 10, libraryPath: 'Music/shared.mp3' },
+      { id: 'srv-2', name: 'Server Only', hash: 'e'.repeat(64), hashPrefix: 'e'.repeat(20), cacheBytes: 5, libraryPath: 'Music/server-only.mp3' }
+    ]
+  );
+  const shared = rows.find((row) => row.title === 'Shared Song');
+  assert.equal(cacheRowMatchesSearch(shared, ''), true);
+  assert.equal(cacheRowMatchesSearch(shared, 'shared'), true);
+  assert.equal(cacheRowMatchesSearch(shared, PREFIX_A.slice(8, 18).toUpperCase()), true);
+  assert.equal(cacheRowMatchesSearch(shared, 'music/shared.mp3'), true);
+  assert.equal(cacheRowMatchesSearch(shared, 'offline only'), false);
+  assert.equal(cacheRowMatchesSearch(shared, 'server'), false, 'internal row keys are not searched');
+  assert.equal(cacheRowMatchesSearch(null, ''), true);
+  assert.equal(cacheRowMatchesSearch(null, 'x'), false);
+});
+
+test('cache filter chips and largest-first sort narrow rows without mutating input', () => {
+  assert.deepEqual(CACHE_FILTERS, ['all', 'offline', 'server', 'both', 'referenced']);
+  assert.equal(normalizeCacheFilter('Offline'), 'offline');
+  assert.equal(normalizeCacheFilter('both'), 'both');
+  assert.equal(normalizeCacheFilter('referenced'), 'referenced');
+  assert.equal(normalizeCacheFilter('bogus'), 'all');
+  assert.equal(normalizeCacheFilter(null), 'all');
+
+  const offline = [
+    { id: 'local:a:100', name: 'Both Song', size: 100, hash: HASH_A },
+    { id: 'local:b:200', name: 'Offline Song', size: 200, hash: 'b'.repeat(64) }
+  ];
+  const server = [
+    { id: 'srv-1', name: 'Both Song', hash: PREFIX_A, hashPrefix: PREFIX_A, cacheBytes: 50 },
+    { id: 'srv-2', name: 'Server Song', hash: 'e'.repeat(64), hashPrefix: 'e'.repeat(20), cacheBytes: 400 }
+  ];
+  const rows = combineCacheEntries(offline, server);
+  const both = rows.find((row) => row.title === 'Both Song');
+  const offlineOnly = rows.find((row) => row.title === 'Offline Song');
+  const serverOnly = rows.find((row) => row.title === 'Server Song');
+  const referenced = { sessions: ['Club edit'], projectSongs: [], currentTrack: false };
+  const unreferenced = { sessions: [], projectSongs: [], currentTrack: false };
+
+  assert.equal(cacheRowMatchesFilter(both, 'all', referenced), true);
+  assert.equal(cacheRowMatchesFilter(both, 'bad', referenced), true);
+  assert.equal(cacheRowMatchesFilter(both, 'offline', referenced), false);
+  assert.equal(cacheRowMatchesFilter(offlineOnly, 'offline', referenced), true);
+  assert.equal(cacheRowMatchesFilter(serverOnly, 'offline', referenced), false);
+  assert.equal(cacheRowMatchesFilter(offlineOnly, 'server', referenced), false);
+  assert.equal(cacheRowMatchesFilter(serverOnly, 'server', referenced), true);
+  assert.equal(cacheRowMatchesFilter(both, 'both', referenced), true);
+  assert.equal(cacheRowMatchesFilter(offlineOnly, 'both', referenced), false);
+  assert.equal(cacheRowMatchesFilter(serverOnly, 'both', referenced), false);
+  assert.equal(cacheRowMatchesFilter(both, 'referenced', referenced), true);
+  assert.equal(cacheRowMatchesFilter(both, 'referenced', unreferenced), false);
+  assert.equal(cacheRowMatchesFilter(serverOnly, 'referenced', unreferenced), false);
+  assert.equal(cacheRowMatchesFilter(null, 'all', referenced), true);
+  assert.equal(cacheRowMatchesFilter(null, 'offline', referenced), false);
+
+  const snapshot = rows.map((row) => row.key);
+  const largest = sortCacheRowsLargestFirst(rows);
+  assert.deepEqual(rows.map((row) => row.key), snapshot, 'input rows were mutated');
+  assert.deepEqual(largest.map((row) => row.title), ['Server Song', 'Offline Song', 'Both Song']);
+  assert.equal(largest[0].totalBytes, 400);
+  assert.equal(largest[2].totalBytes, 150);
+
+  const tied = sortCacheRowsLargestFirst([
+    { key: 'b', title: 'Bravo', totalBytes: 50 },
+    { key: 'a', title: 'Alpha', totalBytes: 50 },
+    { key: 'c', title: 'Charlie', totalBytes: 90 }
+  ]);
+  assert.deepEqual(tied.map((row) => row.title), ['Charlie', 'Alpha', 'Bravo']);
+  assert.deepEqual(sortCacheRowsLargestFirst(null), []);
 });

@@ -1330,7 +1330,13 @@ try {
         return jsonResponse({ status: 'ok', model: 'htdemucs', demucs_available: true, queue: 0, gpu_name: 'Mock GPU', device: 'cuda' });
       }
       if (path === '/api/library' && method === 'GET') {
-        return jsonResponse({ root: '/mock/music', count: 0, items: [] });
+        return jsonResponse({
+          root: '/mock/music', count: 2,
+          items: [
+            { name: 'Morning Take', path: 'Morning Take.wav', size: 4321, modified: 1700000001, ext: 'wav' },
+            { name: 'Night Drive', path: 'sub/Night Drive.mp3', size: 1234, modified: 1700000000, ext: 'mp3' }
+          ]
+        });
       }
       if (path === '/api/cache' && method === 'GET') {
         const total = mock.items.reduce((sum, item) => sum + (item.cache_bytes || 0), 0);
@@ -1354,6 +1360,7 @@ try {
   });
   await cachePage.goto(`${baseUrl}/index.html`, { waitUntil: 'domcontentloaded' });
   await cachePage.waitForFunction(() => Boolean(window.pocketRemixStudio?.midi), null, { timeout: 30000 });
+  await cachePage.evaluate(() => { document.getElementById('startup')?.classList.add('hidden'); });
   await cachePage.click('.tab-btn[data-view="library"]');
   await cachePage.waitForSelector('#view-library.active');
   const waitCacheIdle = async (expectedRows) => {
@@ -1368,6 +1375,11 @@ try {
     await cachePage.waitForFunction(cond, expectedRows, { timeout: 5000 });
   };
   await waitCacheIdle(4);
+  await cachePage.waitForFunction(() => {
+    const api = window.pocketRemixStudio;
+    return Boolean(api?.state?.serverLibrary?.length === 2 &&
+      document.querySelectorAll('#serverLibrary .list-item').length === 2);
+  }, null, { timeout: 10000 });
 
   const cacheInitial = await cachePage.evaluate(() => {
     const api = window.pocketRemixStudio;
@@ -1390,6 +1402,20 @@ try {
       deleteButtons: Array.from(document.querySelectorAll('#cacheList [data-cache-delete]')).map((el) => el.dataset.cacheDelete),
       clearDisabled: document.getElementById('btnClearServerCache')?.disabled,
       refreshDisabled: document.getElementById('btnServerCacheRefresh')?.disabled,
+      offlineSearchPresent: Boolean(document.getElementById('offlineLibrarySearch')),
+      serverSearchPresent: Boolean(document.getElementById('serverLibrarySearch')),
+      cacheSearchPresent: Boolean(document.getElementById('cacheSearch')),
+      filterChips: Array.from(document.querySelectorAll('#cacheFilters [data-cache-filter]')).map((el) => el.dataset.cacheFilter),
+      filterStates: Array.from(document.querySelectorAll('#cacheFilters [data-cache-filter]')).map((el) => ({
+        key: el.dataset.cacheFilter,
+        active: el.classList.contains('active'),
+        pressed: el.getAttribute('aria-pressed')
+      })),
+      sortPresent: Boolean(document.getElementById('btnCacheSortLargest')),
+      sortPressed: document.getElementById('btnCacheSortLargest')?.getAttribute('aria-pressed') || '',
+      serverLibraryRows: Array.from(document.querySelectorAll('#serverLibrary .list-item strong')).map((el) => el.textContent),
+      offlineLibraryRows: Array.from(document.querySelectorAll('#offlineLibrary .list-item strong')).map((el) => el.textContent),
+      offlineCount: document.getElementById('offlineCount')?.textContent || '',
       serverCache: api.state.serverCache
     };
   });
@@ -1424,6 +1450,145 @@ try {
   check(cacheInitial.refNotes.some((text) => /saved session “Club Edit”/.test(text)) &&
     cacheInitial.refNotes.some((text) => /project song “Live Opener”/.test(text)),
     `Reference notes are missing saved session/project names: ${JSON.stringify(cacheInitial.refNotes)}`);
+  check(cacheInitial.offlineSearchPresent && cacheInitial.serverSearchPresent && cacheInitial.cacheSearchPresent && cacheInitial.sortPresent,
+    'Library/cache search controls are missing');
+  check(JSON.stringify(cacheInitial.filterChips) === JSON.stringify(['all', 'offline', 'server', 'both', 'referenced']),
+    `Stem cache filter chips are wrong: ${JSON.stringify(cacheInitial.filterChips)}`);
+  check(cacheInitial.filterStates.every((state) => state.active === (state.key === 'all') &&
+    state.pressed === (state.key === 'all' ? 'true' : 'false')) && cacheInitial.sortPressed === 'false',
+    'Stem cache filter/sort initial states are wrong');
+  check(JSON.stringify(cacheInitial.serverLibraryRows) === JSON.stringify(['Morning Take', 'Night Drive']),
+    `Server library rows were not loaded: ${JSON.stringify(cacheInitial.serverLibraryRows)}`);
+  check(JSON.stringify(cacheInitial.offlineLibraryRows) === JSON.stringify(['Shared Song', 'Offline Only', 'Legacy Song']) &&
+    cacheInitial.offlineCount === '3 tracks',
+    `Offline library rows/count are wrong: ${JSON.stringify(cacheInitial.offlineLibraryRows)} / ${cacheInitial.offlineCount}`);
+
+  const cachePageState = () => cachePage.evaluate(() => ({
+    cacheTitles: Array.from(document.querySelectorAll('#cacheList .cache-item strong')).map((el) => el.textContent),
+    cacheText: document.getElementById('cacheList')?.textContent || '',
+    cacheCount: document.getElementById('cacheCount')?.textContent || '',
+    totalSize: document.getElementById('totalCacheSize')?.textContent || '',
+    activeFilter: document.querySelector('#cacheFilters [data-cache-filter].active')?.dataset.cacheFilter || '',
+    pressed: Array.from(document.querySelectorAll('#cacheFilters [data-cache-filter]'))
+      .map((el) => `${el.dataset.cacheFilter}:${el.getAttribute('aria-pressed')}`).join(','),
+    sortActive: document.getElementById('btnCacheSortLargest')?.classList.contains('active') === true,
+    sortPressed: document.getElementById('btnCacheSortLargest')?.getAttribute('aria-pressed') || '',
+    offlineTitles: Array.from(document.querySelectorAll('#offlineLibrary .list-item strong')).map((el) => el.textContent),
+    offlineCount: document.getElementById('offlineCount')?.textContent || '',
+    offlineText: document.getElementById('offlineLibrary')?.textContent || '',
+    serverTitles: Array.from(document.querySelectorAll('#serverLibrary .list-item strong')).map((el) => el.textContent),
+    serverText: document.getElementById('serverLibrary')?.textContent || ''
+  }));
+
+  // Offline Library search: song name, hash prefix and empty state.
+  await cachePage.fill('#offlineLibrarySearch', 'legacy');
+  let searchState = await cachePageState();
+  check(JSON.stringify(searchState.offlineTitles) === JSON.stringify(['Legacy Song']) && searchState.offlineCount === '1 of 3 tracks',
+    `Offline search by name failed: ${JSON.stringify(searchState.offlineTitles)} / ${searchState.offlineCount}`);
+  await cachePage.fill('#offlineLibrarySearch', cacheSeeds.legacyFullHash.slice(0, 12).toUpperCase());
+  searchState = await cachePageState();
+  check(JSON.stringify(searchState.offlineTitles) === JSON.stringify(['Legacy Song']) && searchState.offlineCount === '1 of 3 tracks',
+    `Offline search by hash prefix failed: ${JSON.stringify(searchState.offlineTitles)}`);
+  await cachePage.fill('#offlineLibrarySearch', 'zzz');
+  searchState = await cachePageState();
+  check(searchState.offlineTitles.length === 0 && /No imported tracks match this search\./.test(searchState.offlineText) &&
+    searchState.offlineCount === '0 of 3 tracks',
+    `Offline search empty state failed: ${JSON.stringify(searchState)}`);
+  await cachePage.fill('#offlineLibrarySearch', '');
+  searchState = await cachePageState();
+  check(searchState.offlineTitles.length === 3 && searchState.offlineCount === '3 tracks',
+    `Clearing Offline search failed: ${JSON.stringify(searchState.offlineTitles)} / ${searchState.offlineCount}`);
+
+  // Server Music Library search: song name, filename/path and empty state.
+  await cachePage.fill('#serverLibrarySearch', 'morning take.wav');
+  searchState = await cachePageState();
+  check(JSON.stringify(searchState.serverTitles) === JSON.stringify(['Morning Take']),
+    `Server library filename search failed: ${JSON.stringify(searchState.serverTitles)}`);
+  await cachePage.fill('#serverLibrarySearch', 'SUB/');
+  searchState = await cachePageState();
+  check(JSON.stringify(searchState.serverTitles) === JSON.stringify(['Night Drive']),
+    `Server library path search failed: ${JSON.stringify(searchState.serverTitles)}`);
+  await cachePage.fill('#serverLibrarySearch', 'zzz');
+  searchState = await cachePageState();
+  check(searchState.serverTitles.length === 0 && /No server audio files match this search\./.test(searchState.serverText),
+    `Server library empty search state failed: ${JSON.stringify(searchState)}`);
+  await cachePage.fill('#serverLibrarySearch', '');
+  searchState = await cachePageState();
+  check(searchState.serverTitles.length === 2, 'Clearing server library search failed');
+
+  // Stem cache search: title, full hash prefix, legacy prefix, server filename and empty state.
+  await cachePage.fill('#cacheSearch', 'shared');
+  searchState = await cachePageState();
+  check(JSON.stringify(searchState.cacheTitles) === JSON.stringify(['Shared Song']) &&
+    searchState.cacheCount === '1 of 4 songs' && searchState.totalSize === '13 KB',
+    `Cache search by name failed: ${JSON.stringify(searchState.cacheTitles)} / ${searchState.cacheCount} / ${searchState.totalSize}`);
+  await cachePage.fill('#cacheSearch', cacheSeeds.fullHash.slice(0, 12).toUpperCase());
+  searchState = await cachePageState();
+  check(JSON.stringify(searchState.cacheTitles) === JSON.stringify(['Shared Song']) && searchState.cacheCount === '1 of 4 songs',
+    `Cache search by full-hash prefix failed: ${JSON.stringify(searchState.cacheTitles)}`);
+  await cachePage.fill('#cacheSearch', cacheSeeds.legacyPrefix.toUpperCase());
+  searchState = await cachePageState();
+  check(JSON.stringify(searchState.cacheTitles) === JSON.stringify(['Legacy Song']) && searchState.cacheCount === '1 of 4 songs',
+    `Cache search by legacy hash prefix failed: ${JSON.stringify(searchState.cacheTitles)}`);
+  await cachePage.fill('#cacheSearch', 'Music/legacy.mp3');
+  searchState = await cachePageState();
+  check(JSON.stringify(searchState.cacheTitles) === JSON.stringify(['Legacy Song']) && searchState.cacheCount === '1 of 4 songs',
+    `Cache search by server filename failed: ${JSON.stringify(searchState.cacheTitles)}`);
+  await cachePage.fill('#cacheSearch', cacheSeeds.serverOnlyHash.slice(0, 12));
+  searchState = await cachePageState();
+  check(JSON.stringify(searchState.cacheTitles) === JSON.stringify(['Server Only']) && searchState.cacheCount === '1 of 4 songs',
+    `Cache search by server hash prefix failed: ${JSON.stringify(searchState.cacheTitles)}`);
+  await cachePage.fill('#cacheSearch', 'zzz');
+  searchState = await cachePageState();
+  check(searchState.cacheTitles.length === 0 && /No cached songs match this search or filter\./.test(searchState.cacheText) &&
+    searchState.cacheCount === '0 of 4 songs' && searchState.totalSize === '13 KB',
+    `Cache search empty state failed: ${JSON.stringify(searchState)}`);
+  await cachePage.fill('#cacheSearch', '');
+  searchState = await cachePageState();
+  check(searchState.cacheTitles.length === 4 && searchState.cacheCount === '4 songs', 'Clearing cache search failed');
+
+  // Stem cache filter chips: All, Offline only, Server only, Both, Referenced.
+  const clickCacheFilter = async (filter) => {
+    await cachePage.click(`#cacheFilters [data-cache-filter="${filter}"]`);
+    return cachePageState();
+  };
+  searchState = await clickCacheFilter('offline');
+  check(JSON.stringify(searchState.cacheTitles) === JSON.stringify(['Offline Only']) && searchState.cacheCount === '1 of 4 songs' &&
+    searchState.activeFilter === 'offline' &&
+    searchState.pressed === 'all:false,offline:true,server:false,both:false,referenced:false',
+    `Offline-only filter failed: ${JSON.stringify(searchState)}`);
+  searchState = await clickCacheFilter('server');
+  check(JSON.stringify(searchState.cacheTitles) === JSON.stringify(['Server Only']) && searchState.cacheCount === '1 of 4 songs' &&
+    searchState.activeFilter === 'server',
+    `Server-only filter failed: ${JSON.stringify(searchState.cacheTitles)}`);
+  searchState = await clickCacheFilter('both');
+  check(JSON.stringify(searchState.cacheTitles) === JSON.stringify(['Legacy Song', 'Shared Song']) &&
+    searchState.cacheCount === '2 of 4 songs' && searchState.activeFilter === 'both',
+    `Both filter failed: ${JSON.stringify(searchState.cacheTitles)}`);
+  searchState = await clickCacheFilter('referenced');
+  check(JSON.stringify(searchState.cacheTitles) === JSON.stringify(['Legacy Song', 'Shared Song']) &&
+    searchState.cacheCount === '2 of 4 songs' && searchState.activeFilter === 'referenced',
+    `Referenced filter failed: ${JSON.stringify(searchState.cacheTitles)}`);
+  await cachePage.fill('#cacheSearch', 'legacy');
+  searchState = await cachePageState();
+  check(JSON.stringify(searchState.cacheTitles) === JSON.stringify(['Legacy Song']) && searchState.cacheCount === '1 of 4 songs',
+    `Filter + search did not combine: ${JSON.stringify(searchState.cacheTitles)}`);
+  await cachePage.fill('#cacheSearch', '');
+  searchState = await clickCacheFilter('all');
+  check(searchState.cacheTitles.length === 4 && searchState.cacheCount === '4 songs' && searchState.activeFilter === 'all',
+    `All filter failed: ${JSON.stringify(searchState.cacheTitles)}`);
+
+  // Quick largest-first sort and back to alphabetical.
+  await cachePage.click('#btnCacheSortLargest');
+  searchState = await cachePageState();
+  check(JSON.stringify(searchState.cacheTitles) === JSON.stringify(['Legacy Song', 'Shared Song', 'Offline Only', 'Server Only']) &&
+    searchState.sortActive && searchState.sortPressed === 'true' && searchState.cacheCount === '4 songs',
+    `Largest-first sort failed: ${JSON.stringify(searchState)}`);
+  await cachePage.click('#btnCacheSortLargest');
+  searchState = await cachePageState();
+  check(JSON.stringify(searchState.cacheTitles) === JSON.stringify(['Legacy Song', 'Offline Only', 'Server Only', 'Shared Song']) &&
+    !searchState.sortActive && searchState.sortPressed === 'false',
+    `Turning off largest-first sort failed: ${JSON.stringify(searchState)}`);
 
   // Cancel Clear all first: nothing may be deleted or requested.
   const callsBeforeCancel = await cachePage.evaluate(() => {

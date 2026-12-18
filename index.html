@@ -262,12 +262,14 @@
         <section class="panel">
           <div class="panel-title-row"><div><p class="eyebrow">ON THIS DEVICE</p><h2>Offline Library</h2></div><span class="mini-count" id="offlineCount">0 tracks</span></div>
           <p class="fineprint">Imported files are copied into this browser's offline storage so saved sessions can reload after a restart. Tap a track to decode and re-split it on-device.</p>
+          <div class="list-search-row"><input id="offlineLibrarySearch" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Search song name or hash prefix" aria-label="Search Offline Library"></div>
           <div id="offlineLibrary" class="list-stack"><p class="empty-note">No imported tracks yet.</p></div>
         </section>
 
         <section class="panel">
           <div class="panel-title-row"><div><p class="eyebrow">ON YOUR NETWORK</p><h2>Server Music Library</h2></div><button id="btnServerLibrary" class="mini-btn" type="button" disabled>Refresh</button></div>
           <p class="fineprint">Point the server at a folder of music with <code>PRS_MUSIC_DIR</code>. Files stay on your PC and stream directly to the studio.</p>
+          <div class="list-search-row"><input id="serverLibrarySearch" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Search song name or filename" aria-label="Search Server Music Library"></div>
           <div id="serverLibrary" class="list-stack"><p class="empty-note">Connect the local server to browse its library.</p></div>
           <div class="ai-queue" id="aiQueue" hidden>
             <div class="panel-title-row"><h3>Preprocessing Queue</h3><span class="mini-count" id="aiQueueCount"></span></div>
@@ -287,6 +289,15 @@
         <div class="button-row">
           <button id="btnServerCacheRefresh" class="secondary-btn" type="button" disabled>Refresh server cache</button>
           <button id="btnClearServerCache" class="secondary-btn danger" type="button" disabled>Clear all cached stems</button>
+        </div>
+        <div class="list-search-row"><input id="cacheSearch" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Search song, filename or hash prefix" aria-label="Search stem cache"></div>
+        <div class="cache-filters" id="cacheFilters" role="group" aria-label="Filter stem cache">
+          <button class="chip-btn cache-filter-btn active" type="button" data-cache-filter="all" aria-pressed="true">All</button>
+          <button class="chip-btn cache-filter-btn" type="button" data-cache-filter="offline" aria-pressed="false">Offline only</button>
+          <button class="chip-btn cache-filter-btn" type="button" data-cache-filter="server" aria-pressed="false">Server only</button>
+          <button class="chip-btn cache-filter-btn" type="button" data-cache-filter="both" aria-pressed="false">Both</button>
+          <button class="chip-btn cache-filter-btn" type="button" data-cache-filter="referenced" aria-pressed="false">Referenced</button>
+          <button class="mini-btn cache-sort-btn" id="btnCacheSortLargest" type="button" aria-pressed="false">Largest first</button>
         </div>
         <div id="cacheList" class="list-stack"><p class="empty-note">No cached stems yet.</p></div>
         <p class="fineprint" id="cacheNote">Offline audio and server stems are matched to songs by content hash. Deleting cached audio keeps saved-session and project hash links; re-import or re-preprocess the same file to reconnect a song.</p>

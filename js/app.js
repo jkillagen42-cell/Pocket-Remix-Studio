@@ -14,7 +14,9 @@ import {
   downloadStemArrayBuffer, fetchServerCache, deleteServerCacheEntry, clearServerCache
 } from './server-client.js';
 import {
-  combineCacheEntries, findCacheReferences, describeCacheReferences, hasCacheReferences, cacheTargetFromRow
+  combineCacheEntries, findCacheReferences, describeCacheReferences, hasCacheReferences, cacheTargetFromRow,
+  normalizeSearchQuery, libraryItemMatchesSearch, cacheRowMatchesSearch, cacheRowMatchesFilter,
+  normalizeCacheFilter, sortCacheRowsLargestFirst
 } from './cache-utils.js';
 import { SpotifyController } from './spotify.js';
 import { MidiController } from './midi-engine.js';
@@ -272,7 +274,13 @@ const state = {
   aiQueue: [],
   serverHealth: null,
   serverLibrary: [],
+  serverLibrarySearch: '',
+  serverLibraryError: '',
+  offlineSearch: '',
   serverCache: { items: [], totalBytes: 0, count: 0, cacheDir: '', loaded: false, error: '' },
+  cacheSearch: '',
+  cacheFilter: 'all',
+  cacheLargestFirst: false,
   cacheBusy: false,
   cacheRefreshPromise: null,
   serverOk: false,
@@ -1724,11 +1732,21 @@ async function saveFileOffline(file, info = {}) {
 function refreshOfflineLibrary() {
   renderCacheUI();
   if (!dom.offlineLibrary) return;
-  const items = loadLibraryMeta();
-  dom.offlineCount.textContent = `${items.length} ${items.length === 1 ? 'track' : 'tracks'}`;
+  const allItems = loadLibraryMeta();
+  const query = state.offlineSearch;
+  const searching = Boolean(normalizeSearchQuery(query));
+  if (dom.offlineLibrarySearch && dom.offlineLibrarySearch.value !== query) dom.offlineLibrarySearch.value = query;
+  const items = searching ? allItems.filter((item) => libraryItemMatchesSearch(item, query)) : allItems;
+  dom.offlineCount.textContent = searching
+    ? `${items.length} of ${allItems.length} ${allItems.length === 1 ? 'track' : 'tracks'}`
+    : `${allItems.length} ${allItems.length === 1 ? 'track' : 'tracks'}`;
   dom.offlineLibrary.innerHTML = '';
-  if (!items.length) {
+  if (!allItems.length) {
     const p = document.createElement('p'); p.className = 'empty-note'; p.textContent = 'No imported tracks yet. Choose audio files to build your offline library.'; dom.offlineLibrary.appendChild(p);
+    return;
+  }
+  if (!items.length) {
+    const p = document.createElement('p'); p.className = 'empty-note'; p.textContent = 'No imported tracks match this search.'; dom.offlineLibrary.appendChild(p);
     return;
   }
   for (const item of items) {
@@ -1941,6 +1959,12 @@ async function testServer(silent = false, opts = {}) {
 
 function renderServerLibrary(items = state.serverLibrary, error = '') {
   if (!dom.serverLibrary) return;
+  state.serverLibraryError = String(error || '');
+  const query = state.serverLibrarySearch;
+  const searching = Boolean(normalizeSearchQuery(query));
+  if (dom.serverLibrarySearch && dom.serverLibrarySearch.value !== query) dom.serverLibrarySearch.value = query;
+  const allItems = Array.isArray(items) ? items : [];
+  const visibleItems = searching ? allItems.filter((item) => libraryItemMatchesSearch(item, query)) : allItems;
   dom.serverLibrary.innerHTML = '';
   if (!state.serverOk) {
     const p = document.createElement('p'); p.className = 'empty-note'; p.textContent = 'Connect the local server to browse its music folder.'; dom.serverLibrary.appendChild(p); return;
@@ -1948,11 +1972,14 @@ function renderServerLibrary(items = state.serverLibrary, error = '') {
   if (error) {
     const p = document.createElement('p'); p.className = 'empty-note'; p.textContent = error; dom.serverLibrary.appendChild(p); return;
   }
-  if (!items.length) {
+  if (!allItems.length) {
     const p = document.createElement('p'); p.className = 'empty-note'; p.textContent = 'No audio files found. Set PRS_MUSIC_DIR to a folder on your PC and restart the server.'; dom.serverLibrary.appendChild(p); return;
   }
+  if (!visibleItems.length) {
+    const p = document.createElement('p'); p.className = 'empty-note'; p.textContent = 'No server audio files match this search.'; dom.serverLibrary.appendChild(p); return;
+  }
   const aiAvailable = Boolean(state.serverHealth?.demucs_available);
-  for (const item of items) {
+  for (const item of visibleItems) {
     const row = document.createElement('div'); row.className = 'list-item';
     const art = document.createElement('div'); art.className = 'list-art'; art.textContent = 'PC';
     const main = document.createElement('div'); main.className = 'list-main';
@@ -2084,8 +2111,38 @@ function renderCacheUI() {
   const serverBytes = serverItems.reduce((sum, entry) => sum + Math.max(0, Number(entry.cacheBytes) || 0), 0);
   const totalBytes = offlineBytes + serverBytes;
   const serverOnline = Boolean(state.serverUrl && state.serverOk);
+  const query = state.cacheSearch;
+  const filter = normalizeCacheFilter(state.cacheFilter);
+  const largestFirst = Boolean(state.cacheLargestFirst);
+  const searchingOrFiltering = Boolean(normalizeSearchQuery(query)) || filter !== 'all';
+  if (dom.cacheSearch && dom.cacheSearch.value !== query) dom.cacheSearch.value = query;
+  if (dom.cacheFilters) {
+    for (const btn of dom.cacheFilters.querySelectorAll('[data-cache-filter]')) {
+      const active = btn.dataset.cacheFilter === filter;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+  }
+  if (dom.btnCacheSortLargest) {
+    dom.btnCacheSortLargest.classList.toggle('active', largestFirst);
+    dom.btnCacheSortLargest.setAttribute('aria-pressed', largestFirst ? 'true' : 'false');
+  }
+  const matching = [];
+  for (const row of rows) {
+    const refs = currentCacheReferences(cacheTargetFromRow(row));
+    if (!cacheRowMatchesSearch(row, query)) continue;
+    if (!cacheRowMatchesFilter(row, filter, refs)) continue;
+    matching.push({ row, refs });
+  }
+  const refsByKey = new Map(matching.map((item) => [item.row.key, item.refs]));
+  const visibleRows = largestFirst
+    ? sortCacheRowsLargestFirst(matching.map((item) => item.row))
+    : matching.map((item) => item.row);
 
-  if (dom.cacheCount) dom.cacheCount.textContent = `${rows.length} ${rows.length === 1 ? 'song' : 'songs'}`;
+  const countLabel = `${rows.length} ${rows.length === 1 ? 'song' : 'songs'}`;
+  if (dom.cacheCount) dom.cacheCount.textContent = searchingOrFiltering
+    ? `${visibleRows.length} of ${countLabel}`
+    : countLabel;
   if (dom.offlineCacheSize) dom.offlineCacheSize.textContent = fmtBytes(offlineBytes);
   if (dom.offlineCacheDetail) dom.offlineCacheDetail.textContent = `${offlineItems.length} ${offlineItems.length === 1 ? 'track' : 'tracks'} in browser storage`;
   if (dom.serverCacheSize) dom.serverCacheSize.textContent = serverOnline ? (state.serverCache.loaded ? fmtBytes(serverBytes) : '…') : '—';
@@ -2121,7 +2178,14 @@ function renderCacheUI() {
     dom.cacheList.appendChild(p);
     return;
   }
-  for (const row of rows) {
+  if (!visibleRows.length) {
+    const p = document.createElement('p');
+    p.className = 'empty-note';
+    p.textContent = 'No cached songs match this search or filter. Choose All or clear the search to see every cached song.';
+    dom.cacheList.appendChild(p);
+    return;
+  }
+  for (const row of visibleRows) {
     const el = document.createElement('div');
     el.className = 'list-item cache-item';
     const art = document.createElement('div');
@@ -2141,7 +2205,7 @@ function renderCacheUI() {
     meta.title = meta.textContent;
     main.appendChild(strong);
     main.appendChild(meta);
-    const refs = currentCacheReferences(cacheTargetFromRow(row));
+    const refs = refsByKey.get(row.key) || currentCacheReferences(cacheTargetFromRow(row));
     if (hasCacheReferences(refs)) {
       const ref = document.createElement('span');
       ref.className = 'cache-ref';
@@ -6251,6 +6315,38 @@ function bindEvents() {
       const btn = e.target.closest('[data-cache-delete]');
       if (!btn || btn.disabled) return;
       deleteCacheRow(btn.dataset.cacheDelete);
+    });
+  }
+  if (dom.offlineLibrarySearch) {
+    dom.offlineLibrarySearch.addEventListener('input', () => {
+      state.offlineSearch = dom.offlineLibrarySearch.value;
+      refreshOfflineLibrary();
+    });
+  }
+  if (dom.serverLibrarySearch) {
+    dom.serverLibrarySearch.addEventListener('input', () => {
+      state.serverLibrarySearch = dom.serverLibrarySearch.value;
+      renderServerLibrary(state.serverLibrary, state.serverLibraryError);
+    });
+  }
+  if (dom.cacheSearch) {
+    dom.cacheSearch.addEventListener('input', () => {
+      state.cacheSearch = dom.cacheSearch.value;
+      renderCacheUI();
+    });
+  }
+  if (dom.cacheFilters) {
+    dom.cacheFilters.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-cache-filter]');
+      if (!btn) return;
+      state.cacheFilter = normalizeCacheFilter(btn.dataset.cacheFilter);
+      renderCacheUI();
+    });
+  }
+  if (dom.btnCacheSortLargest) {
+    dom.btnCacheSortLargest.addEventListener('click', () => {
+      state.cacheLargestFirst = !state.cacheLargestFirst;
+      renderCacheUI();
     });
   }
   dom.btnServerClear.addEventListener('click', () => {

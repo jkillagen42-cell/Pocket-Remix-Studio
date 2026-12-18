@@ -1,6 +1,6 @@
 {
   "name": "pocket-remix-studio",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "private": true,
   "description": "Pocket Remix Studio — four-stem remixing workstation for iPhone PWA, Windows and Linux desktop, with Nektar Impact LX25+ MIDI support.",
   "main": "desktop/main.js",
