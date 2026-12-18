@@ -14,8 +14,8 @@
     "test:midi": "node --test tests/node/",
     "test:e2e": "node tests/e2e/run-e2e.mjs",
     "make:ico": "node desktop/make-ico.mjs",
-    "dist:win": "node desktop/make-ico.mjs && electron-builder --win nsis portable --x64",
-    "dist:linux": "node desktop/make-ico.mjs && electron-builder --linux AppImage deb --x64"
+    "dist:win": "node desktop/make-ico.mjs && electron-builder --win nsis portable --x64 --publish never",
+    "dist:linux": "node desktop/make-ico.mjs && electron-builder --linux AppImage deb --x64 --publish never"
   },
   "devDependencies": {
     "electron": "31.7.7",

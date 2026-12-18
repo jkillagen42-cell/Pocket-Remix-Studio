@@ -1,0 +1,81 @@
+# Hardware & Platform Compatibility Report
+
+Scope: **Pocket Remix Studio v2.0.0** desktop expansion.
+
+> Verification boundary: this report separates what was checked in automated builds/tests from what still needs hands-on checks on the named PCs and the physical Nektar Impact LX25+. **No physical LX25+ was available**, and the automated environment has no Windows 11 or Zorin desktop, no RTX 3060 Ti/RTX 2070, and no audible-speaker session. Do not read “supported” as “tested on your exact hardware”.
+
+## Target machines
+
+| Target | Role | Status in v2.0.0 |
+| --- | --- | --- |
+| iPhone 11 (iOS 18.7 WebKit, 48 kHz) | PWA studio, touch mixing, MIDI out via USB camera adapter where Web MIDI is available | Existing PWA preserved. Initial v1.0 DSP/storage/export checks passed in the iPhone WebKit preview; desktop features and MIDI surface are additive. Physical LX25+ + iPhone (USB adapter/camera connection kit) was **not** tested. Safari Web MIDI availability varies by iOS/Safari version; Chrome/Edge on iOS do not exist, and the in-app preview WebKit may not expose Web MIDI. The desktop app is the guaranteed Web MIDI path. |
+| Windows 11 x64 — Ryzen 9 5950X, RTX 3060 Ti 8 GB, 32 GB RAM | Primary desktop target | Electron 31.7.7 shell, NSIS installer and portable exe configured. Build is produced by the Windows CI runner (windows-latest x64), **not** on the exact PC. Real-time audio, Voicemeeter routing, Web MIDI permission with the LX25+ and Demucs CUDA speed need a hands-on check on this PC. |
+| Zorin OS / Ubuntu x64 — Ryzen 7 2700, RTX 2070 8 GB, 16 GB RAM | Linux desktop target | Electron 31.7.7 shell, AppImage and `.deb` configured. Build is produced by the Linux CI runner (ubuntu-latest x64), **not** on the exact PC. Audio via PipeWire/PulseAudio/ALSA, Web MIDI with the LX25+ and Demucs CUDA speed need a hands-on check on this PC. |
+
+### Expected performance envelope
+
+- **Stem studio:** four stereo float AudioBuffers; 3-minute song ≈ 250–300 MB plus JS/AudioWorklet overhead. 16 GB RAM is ample; 32 GB is comfortable. Desktop Electron adds roughly 150–250 MB of Chromium process overhead. RTX GPUs are not used by the four-stem mixer.
+- **Instant DSP split:** CPU-bound JS, roughly 1–4 seconds for a 3–5 minute song on a desktop Ryzen class CPU (estimated; not benchmarked on the target PCs). It is heuristic, not AI.
+- **Neural split (Demucs htdemucs):** requires the optional local server with Python + PyTorch CUDA + Demucs + FFmpeg. Defaults: `htdemucs`, 7 s segment, overlap 0.25, shifts 1, one job at a time — chosen to fit 8 GB VRAM. Both RTX 3060 Ti and RTX 2070 have 8 GB VRAM and are expected to work with CUDA 12.1 wheels; segment speed is not benchmarked here. The server retries with a smaller segment on CUDA OOM and then falls back to CPU. 16 GB system RAM is enough for one GPU job; 32 GB adds headroom.
+- **First-run downloads:** PyTorch CUDA wheels are several GB and Demucs model weights download on first separation; both need network access and free disk space under the user-data folder and PyTorch cache.
+- **Latency:** the Web Audio context requests `latencyHint: 'interactive'`; actual input-to-output latency depends on the Windows/Linux audio stack and buffer size. Voicemeeter and Bluetooth add latency. No measured loopback RTL number is claimed.
+
+## Audio stacks
+
+| Stack | Behavior | Verified? |
+| --- | --- | --- |
+| Windows 11 + WASAPI shared (default) | Electron/Chromium follows the system default playback device. **Open Sound Settings** opens `ms-settings:sound`. | Shell wiring and build: automated. Actual audio route: not run on this Mac/CI. |
+| Windows + Voicemeeter / Banana / Potato | Select a Voicemeeter input as the Windows default playback (or route the electron.exe app in Voicemeeter). The app does not drive Voicemeeter parameters via its API; it is pure OS routing. | Not tested on the target PC. |
+| Linux PipeWire | Chromium uses PipeWire/PulseAudio compatibility. Route the app in `pavucontrol`, `pwvucontrol`, `qpwgraph` or `helvum`. **Open Sound Settings** tries `pavucontrol`, `pwvucontrol`, GNOME Sound, then KDE. | Not run on Zorin. |
+| Linux PulseAudio | Same as above; `pavucontrol` is the most direct routing tool. | Not run on Zorin. |
+| Linux ALSA | Works when the desktop/Chromium uses ALSA directly. ALSA alone has no per-app mixing; PipeWire/PulseAudio is recommended for routing. | Not run on Zorin. |
+| WDM-KS / WASAPI exclusive / JACK / ASIO | Not used by the app. No ASIO driver or JACK backend is bundled. | Not implemented. |
+| iOS speaker / wired / Bluetooth / USB audio | Follows the iOS audio route. Bluetooth adds codec latency. | Initial PWA audio paths checked offline; audible Bluetooth timing not measured. |
+
+There is **no fake plugin/loopback claim**: the app is a regular audio output app; recording its output into another app requires OS routing (Voicemeeter, PulseAudio monitor sources, PipeWire loopback, OBS application capture, etc.).
+
+## MIDI controllers
+
+| Device / mode | Expected | Verified? |
+| --- | --- | --- |
+| Nektar Impact LX25+ (Pad Map 1, Presets 1/4/5) | USB-MIDI class device. Pads notes 36–43; knobs/fader auto-detect from official preset CC numbers; keys in the 48–72 zone; pitch bend, CC 1 mod wheel, CC 64 footswitch. | Mapping logic unit-tested; **physical unit not tested**. Transport defaults are a community convention (CC 102–107) and may need Learn. |
+| Nektar Impact LX25+ (Presets 2/3 GM Mixer, custom user presets) | Same pads/keys/wheels; knobs/fader may need preset selection or Learn. | Not tested. |
+| Any USB-MIDI class controller | Use **Universal MIDI**; pads (36–43), keyboard zone (48–72), pitch bend, CC 1, CC 64 and transport CC 102–107 work; learn knobs/faders/transport as needed. | Routing logic unit-tested, no hardware tested. |
+| Virtual LX25+ surface | In-app controls use the same simulated MIDI pipeline; pads, knobs, fader, keys, bend, mod, footswitch and transport work without hardware. | Browser E2E covered in CI/headless Chromium (no physical speakers/MIDI). |
+| USB MIDI interfaces / hubs, class-compliant keyboards | Should appear as MIDI inputs; one input selected at a time. | Not physically tested. |
+| Network MIDI (rtpMIDI, Apple Network MIDI, Windows MIDI Services virtual ports) | May appear as Web MIDI inputs if the OS exposes them; single input selection applies. | Not tested. |
+
+MIDI limitations: no SysEx, MIDI clock/MTC, MPE, NRPN, 14-bit CC pairs, relative encoders, MIDI Out mirroring or controller LED feedback. Web MIDI requires a secure context; the desktop app serves the UI over the `prs://` secure scheme and grants MIDI permission in its session handler.
+
+## Packaging and installation
+
+| Artifact | Target | Notes |
+| --- | --- | --- |
+| `Pocket-Remix-Studio-Setup-<version>-x64.exe` | Windows 11 x64 | NSIS installer, per-user by default, chooses install directory, creates Start Menu and desktop shortcuts. Not code-signed: Windows SmartScreen may warn about an unknown publisher. |
+| `Pocket-Remix-Studio-Portable-<version>-x64.exe` | Windows 11 x64 | Single-file portable build; extracts/runs without installation. User data still lives under `%APPDATA%`. Not code-signed. |
+| `Pocket-Remix-Studio-<version>-x64.AppImage` | Linux x64 (Zorin/Ubuntu) | `chmod +x` then run. Needs FUSE 2 on some distros or `--appimage-extract-and-run`. |
+| `Pocket-Remix-Studio-<version>-x64.deb` | Debian/Ubuntu/Zorin x64 | Install with `sudo apt install ./Pocket-Remix-Studio-<version>-x64.deb` (or `sudo dpkg -i` + `sudo apt -f install`). |
+| Existing PWA | iPhone 11 | Unchanged install path: preview HTTPS URL → Safari → Add to Home Screen. Service worker caches the new MIDI/desktop modules too. |
+
+The desktop packages include the static studio files, Electron shell and the optional `server/` scripts. They do **not** include Python, FFmpeg, PyTorch, Demucs or model weights. The built-in installer writes the server workspace to the Electron user-data directory and streams its log in the app; no terminal is required after Python 3.10–3.12 is installed.
+
+## Verification matrix
+
+| Check | Automated / previous evidence | Still needs hands-on |
+| --- | --- | --- |
+| MIDI profile/routing unit tests (Node) | `npm run test:midi` in CI | — |
+| Browser DSP + launch + MIDI simulation + mapping editor + undo/redo | `npm run test:e2e` in CI (headless Chromium) | Audible output on real speakers; Safari/WebKit real MIDI permissions |
+| Local server API (health, library, traversal, CORS, missing-Demucs errors) | `pytest tests/server` in CI | Real Demucs CUDA job on RTX 3060 Ti and RTX 2070 |
+| Windows NSIS + portable build | CI windows-latest | Launch on the 5950X/3060 Ti PC, SmartScreen behavior, Voicemeeter routing, voice/audio output, LX25+ |
+| Linux AppImage + deb build | CI ubuntu-latest | Launch on Zorin 2700/2070, FUSE/AppImage, PipeWire/PulseAudio routing, LX25+ |
+| Electron Web MIDI permission path | Code review + desktop E2E of UI (browser mode) | Plug LX25+ into the packaged desktop app and confirm it appears and plays |
+| One-click server install/start/stop | Code review; scripts reviewed | First-run PyTorch install, start on both PCs, Python/FFmpeg prerequisite errors |
+| iPhone 11 PWA regression | Initial v1.0 checks; E2E tests the same modules in Chromium | Safari regression after new UI (6-tab bar, MIDI view, project files) |
+
+## Known platform limits (not faked)
+
+- iOS web apps suspend Web Audio in the background/lock screen; desktop Electron keeps audio alive when backgrounded (background throttling disabled).
+- iPhone PWA cannot start a local Python/Demucs server; the desktop app can.
+- DRM streams (Spotify/Apple Music) remain playback-only; no MIDI routing of DRM audio into the remix engine.
+- The app is x64-only in the provided build scripts. ARM builds would need separate targets and were not produced.
+- Unsigned binaries: no code-signing certificate or notarization is configured; Windows may show SmartScreen and Linux may show no signature.

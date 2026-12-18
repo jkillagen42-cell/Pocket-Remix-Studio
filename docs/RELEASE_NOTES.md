@@ -1,0 +1,81 @@
+# Pocket Remix Studio v2.0.0 — Release Notes
+
+Release date: 2026 (desktop/MIDI expansion).
+
+This release keeps the iPhone PWA and adds a cross-platform desktop workstation, a full Nektar Impact LX25+ MIDI layer, performance profiles with Learn, a virtual controller, redo history, portable project files and automated build/release workflows.
+
+## Highlights
+
+### Desktop app for Windows and Linux
+- Electron 31.7.7 shell for **Windows 11 x64** and **Linux x64 (Zorin/Ubuntu compatible)**; the existing PWA remains installable on iPhone 11 from the same preview.
+- Secure local `prs://app/index.html` protocol (not `file://`), so ES modules, AudioWorklet and the service worker work unchanged.
+- Web MIDI permission handling in the desktop session (MIDI/SysEx/audio/fullscreen/clipboard), background throttling disabled for uninterrupted audio, single-instance lock and external-link handling.
+- One-click local server management in **MIDI → Desktop & audio**: copies the bundled FastAPI + Demucs scripts into the user-data folder, runs the Windows/Linux installer with live log output (no terminal), starts/stops the server on `127.0.0.1:8000`, waits for health, and auto-fills the server URL.
+- **Open Sound Settings** shortcut for Windows (`ms-settings:sound`) and Linux (`pavucontrol`, `pwvucontrol`, GNOME Sound, KDE) plus a detected audio-output list. There is no bundled ASIO/Voicemeeter/loopback driver; routing is done in the OS.
+- No terminal needed during normal use; Python 3.10–3.12 and FFmpeg remain separate prerequisites for neural stems. PyTorch/Demucs are downloaded by the installer; model weights are not bundled.
+
+### Nektar Impact LX25+ and universal MIDI
+- New **MIDI** tab with controller status, input selection, reconnect/refresh, channel filter (Omni or 1–16), auto-connect, input monitor, and diagnostics.
+- Built-in **LX25+ Studio**, **LX25+ Live Remix**, **LX25+ Sampler** and **Universal MIDI** profiles. Profiles switch from the UI or by **Program Change**; custom profiles can be created/deleted; built-in profiles can be edited and reset.
+- LX25+ auto-detection for official **Preset 1 (GM Instrument)**, **Preset 4 (Learn Friendly 1)** and **Preset 5 (Learn Friendly 2)** controller numbers. Pad Map 1 notes 36–43, keys zone 48–72, pitch bend, CC 1 mod wheel and CC 64 footswitch.
+- Default mapping: Pads 1–4 toggle stems; Pads 5–6 trigger samples; Pads 7–8 toggle 4/8-beat loops; Knobs 1–4 stem volume; Knob 5 low-pass; Knob 6 high-pass; Knob 7 rack intensity; Knob 8 loop length; Fader master volume; keys play the chromatic sampler; pitch bend ±2 semitones; mod wheel FX modulation; footswitch Play/Pause; transport CC 102–107 loop/rewind/forward/stop/play/record.
+- **Visual mapping editor with MIDI Learn** for all 29 logical controls: choose any action, Learn the next physical control (12 s window), exact-channel overrides, conflict removal, Clear/reset. Keyboard Learn sets the 25-note zone base. Everything auto-saves and restores via `localStorage`.
+- **Virtual Impact LX25+ surface** inside the app: 6 transport buttons, 8 pads, 25 keys, 8 knobs, fader, pitch bend, mod wheel and footswitch. It uses the same simulated MIDI routing as hardware, so Learn, profiles, monitor and actions can be tested without a controller.
+- **Stuck-note protection**: 20 s timeout, 24-active-note cap with oldest-voice stealing, panic on blur/pagehide/visibility/disconnect/profile change, CC 120/121/123 handling, and a Panic button. Momentary controls (e.g. Vinyl Brake) are released on panic without retriggering toggle/trigger pads.
+- **Chromatic sampler**: first captured sample pitched from C4, or a built-in three-oscillator synth; 12-voice polyphony, velocity, vibrato and smooth ±2 semitone pitch bend.
+
+### Studio workflow additions
+- **Redo** beside Undo, keyboard shortcuts (Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z, Ctrl/Cmd+Y), redo cleared by new history entries, and continuous MIDI knob/fader gestures grouped into one undo step (~450 ms).
+- **Portable `.prs.json` project files** (Sessions → Project file): exports current remix state, loops, cues, pads, saved sessions, preferences and MIDI profiles/settings; import restores MIDI/preferences immediately and applies mixer/cues/loop/pads to the matching loaded track (demo can reload automatically). **Audio is not embedded** — re-import track audio on another device if needed. MIDI config can also be exported separately.
+- Sessions, offline library, neural server, Spotify playback-only behavior, live recording and WAV export from v1.0 are preserved.
+- Six-tab bottom bar (Remix, MIDI, Music, Spotify, Sessions, Guide) with compact landscape styling; built-in LX25+ setup notes in the MIDI tab.
+
+### Tests, CI and releases
+- Node unit tests for profiles, preset detection, pad/knob/fader/transport routing, Learn overrides/conflicts, keyboard zone, source display and StuckNoteGuard (`npm run test:midi`).
+- Headless Chromium end-to-end suite (`npm run test:e2e`): runs the existing 5 browser DSP tests, launches the app, loads the 19.2 s demo, simulates pads/knobs/keyboard via the MIDI engine, verifies undo/redo buttons, Program Change profile switching, panic, sampler voices, the virtual-surface DOM, mapping editor persistence and Learn.
+- Python API tests for the server (health, audio-only library listing, streaming, path-traversal protection, CORS, missing-Demucs error paths) without requiring PyTorch/Demucs.
+- GitHub Actions **CI** builds Linux AppImage/deb and Windows NSIS/portable artifacts after tests pass; **Release** workflow (tag `v*` or manual) publishes artifacts to GitHub Releases with notes.
+
+## Downloads (from this release’s GitHub Release page)
+
+| Platform | Files |
+| --- | --- |
+| Windows 11 x64 | `Pocket-Remix-Studio-Setup-2.0.0-x64.exe` (installer), `Pocket-Remix-Studio-Portable-2.0.0-x64.exe` |
+| Linux x64 (Zorin/Ubuntu) | `Pocket-Remix-Studio-2.0.0-x64.AppImage`, `Pocket-Remix-Studio-2.0.0-x64.deb` |
+| iPhone 11 | Existing PWA preview URL; install via Safari → Share → Add to Home Screen |
+
+Builds are **unsigned**; Windows SmartScreen may warn. The CI/release builds are produced on GitHub-hosted runners, and artifacts are linked from the GitHub Release when the release workflow succeeds. If a build fails, no desktop artifacts are published for that run.
+
+## Verification and what is not yet verified
+
+Automated checks in this release:
+
+- Node MIDI unit tests (routing, detection, Learn, stuck-note guard).
+- Browser E2E in headless Chromium (DSP tests + app launch with demo + MIDI simulation + undo/redo + mapping editor/Learn + sampler/panic + DOM checks).
+- Python server API tests without Demucs.
+- Windows/Linux desktop builds in CI after tests pass.
+
+Not verified in this environment (please treat as pending until checked on your hardware):
+
+- **No physical Nektar Impact LX25+ was tested.** The mapping follows Nektar’s official manual for pad notes and preset CCs; transport CC 102–107 is a community Ardour convention and may need Learn on your unit.
+- Desktop binaries were not launched on the exact Ryzen 9 5950X / RTX 3060 Ti / 32 GB Windows 11 PC or Ryzen 7 2700 / RTX 2070 / 16 GB Zorin PC.
+- Audible desktop/mobile audio, Voicemeeter/PipeWire/PulseAudio/ALSA routing, Electron Web MIDI permission with a real controller, and FUSE/AppImage behavior were not hand-checked.
+- One-click Python prerequisite install and real Demucs CUDA separation on both GPUs (PyTorch/model weight downloads) were not executed here.
+- iPhone 11 Safari regression for the new 6-tab layout/MIDI view and Web MIDI availability on iOS were not checked on-device in this round.
+- Initial v1.0 caveats still apply to the PWA: live audible playback and live MediaRecorder takes need a visible foreground session, iOS suspends Web Audio when backgrounded, Bluetooth adds latency, and Spotify remains playback-only due to DRM/policy.
+
+## Upgrade notes
+
+- Desktop users: install over the previous app or use the portable exe; the app reads its UI from inside the package and stores MIDI profiles/settings and the server workspace in user data.
+- PWA users: reload/reopen the installed app so the service worker (`pocket-remix-v3`) updates its cached app shell with the MIDI modules. If the old shell sticks, close and reopen the home-screen app or clear site data (this removes offline library/sessions, so export a project first if needed).
+- Browser Web MIDI support is not guaranteed on every iPhone/Safari version. The desktop app is the fully wired MIDI environment; the virtual surface works everywhere the app runs.
+
+## Files added or changed in this release
+
+- New MIDI modules: `js/midi-profiles.js`, `js/midi-engine.js`, `js/midi-sampler.js`.
+- Desktop shell: `desktop/main.js`, `desktop/preload.js`, `desktop/make-ico.mjs`, `package.json`, `js/desktop-bridge.js`.
+- UI: `index.html`, `css/app.css`, `js/app.js`, `sw.js`.
+- Server: `server/install_windows.ps1` gained `-NoPause`/non-interactive behavior for the desktop one-click installer.
+- Tests: `tests/node/midi-profiles.test.mjs`, `tests/e2e/run-e2e.mjs`, `tests/server/test_server.py`.
+- Workflows: `.github/workflows/ci.yml`, `.github/workflows/release.yml`.
+- Docs: `docs/MIDI_GUIDE.md`, `docs/HARDWARE_COMPATIBILITY.md`, `docs/RELEASE_NOTES.md`, plus updates to README, status, testing and roadmap.

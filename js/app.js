@@ -5091,9 +5091,8 @@ async function boot() {
   updateSettingsDiagnosticsSoon();
 }
 
-// Read-only convenience hook for diagnostics in Safari Web Inspector.
-// Nothing in the app depends on it; it makes engine/state inspection possible
-// without exposing any secrets.
+// Read-only convenience hook for diagnostics in Safari Web Inspector and for the
+// automated E2E checks. Nothing in the app depends on it, and it exposes no secrets.
 if (typeof window !== 'undefined') {
   Object.defineProperty(window, 'pocketRemixStudio', {
     value: Object.freeze({
@@ -5104,6 +5103,8 @@ if (typeof window !== 'undefined') {
       get midi() { return midi; },
       get midiSampler() { return midiSampler; },
       get midiSnapshot() { return midiSnapshot; },
+      buildProjectFile,
+      applyImportedProject,
       applyProjectMixToCurrentTrack,
       drainPendingProject: maybeApplyPendingProject,
       get wave() { return waveState; }

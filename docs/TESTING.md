@@ -21,6 +21,97 @@ Limitations of the automated page:
 - It does not verify audible speakers/headphones or Bluetooth latency.
 - It does not sign in to Spotify or contact the optional Demucs server.
 
+## Node MIDI unit tests (v2.0.0)
+
+Run `npm install` once, then `npm run test:midi` (Node 20+; uses the built-in `node --test` runner). Covered in `tests/node/midi-profiles.test.mjs`:
+
+- Built-in profiles and logical controls reference valid actions; default settings.
+- Profile/settings normalization: action validation, override syntax, keyboard-zone clamping, controller preset fallback.
+- LX25+ Preset 1/4/5 auto-detection from official knob/fader CCs, including ambiguous CC 84, CC 3 and CC 7 handling and Preset 2/3 non-detection.
+- Pad Map 1 notes 36–43 → stem/sample/loop actions; keyboard zone 48–72 boundaries; keys outside zones unmapped.
+- LX25+ knobs/fader for each preset; transport CC 102–107; pitch bend, CC 1 mod wheel, CC 64 footswitch; Universal MIDI pads/keyboard and Learn-only knobs.
+- MIDI Learn: exact-channel overrides, conflict removal, keyboard zone Learn, pitch-bend Learn, invalid messages, Clear behavior.
+- Source labels, virtual-control fallback to Preset 4, source-key parsing/formatting, `messageToSource` value normalization (`value01`) for CC/notes.
+- StuckNoteGuard: expiry, oldest-note stealing over the active limit, note-off idempotence and panic.
+
+The Node tests cannot test the real Web MIDI API or hardware; they cover the pure mapping/decision layer.
+
+## Headless browser E2E (v2.0.0)
+
+`npm run test:e2e` runs `tests/e2e/run-e2e.mjs`. It starts a local static server and drives Playwright Chromium headless (install once with `npx playwright install chromium`). Steps:
+
+1. Open `/tests/index.html` and require the existing 5 browser DSP tests to pass.
+2. Open `/index.html`, click **Launch Studio**, require the 19.2 s / 100 BPM demo to load, the MidiSampler to exist and the LX25+ Studio profile to be active.
+3. Simulate virtual Pad 1 through the MIDI engine (`simulateControl`) and confirm the Vocals mute toggles.
+4. Click **Undo** and **Redo** and confirm the state returns, including button enabled states.
+5. Dispatch an `input` event on the virtual Knob 1, confirm auto-detection maps it through the LX25+ Preset 4 knob path and sets the Vocals fader to the normalized CC value.
+6. Trigger and release a simulated keyboard note and confirm sampler voice count goes 1 → 0.
+7. Send a simulated Program Change and confirm profile switch to LX25+ Live Remix; trigger a note, call Panic and confirm voices are released.
+8. Open the MIDI tab and verify DOM counts: 8 pads, 25 keys, 8 knobs, 6 transport buttons, 29 mapping rows, 29 Learn buttons, 4 built-in profiles.
+9. Click virtual Pad 2 and confirm Drums mute toggles.
+10. Change Pad 8’s action in the mapping editor and confirm it is saved to `localStorage`.
+11. Arm Learn on Pad 3, send CC 33 on channel 2, confirm the learned override, Clear it.
+12. Trigger a simulated key and confirm the virtual keyboard highlights the active key; fail on any page error.
+13. Portable project round-trip: export the current project, mutate faders/EQ/quantize/MIDI mapping, import it and confirm faders/EQ/quantize/Pad 8 mapping restore; verify the `.prs.json` marker includes MIDI profiles, has a demo track reference and no audio field.
+14. Reload the app and confirm the edited Pad 8 action and active profile restored from `localStorage`.
+15. Second page with a mocked `navigator.requestMIDIAccess` presenting a fake “Impact LX25+” input: confirm LX25+ detection/selection, hardware-path pad 1 note 36 toggles Vocals mute, keyboard note 60 starts a sampler voice and registers in the stuck-note guard, disconnect triggers panic (connected false, active notes 0, voices 0), reconnect returns to connected with the LX25+ still selected, and CC 120 (All Sound Off) releases a held note/voice.
+
+Not covered by E2E: audible sound, physical MIDI ports/hot-plug, macOS/Windows Electron launch, service worker caching, IndexedDB persistence, actual download/import of a `.prs.json` file through the file picker, project import onto a *different* loaded track (pending-project path), and the server manager IPC.
+
+## Python server API tests (v2.0.0)
+
+`python -m pytest tests/server -q` with `fastapi`, `uvicorn[standard]`, `python-multipart`, `httpx` and `pytest` installed (no PyTorch/Demucs needed). Covers:
+
+- `/api/health` service identity, model, Demucs availability status and error string when Demucs is absent.
+- `/api/library` lists only allowed audio extensions (nested folders included; `.txt` excluded).
+- `/api/library/track` streams file bytes, exposes `Accept-Ranges: bytes` and an audio MIME type; nested paths work.
+- Path traversal (`../outside.mp3`) returns 403, absolute paths are rejected, missing files 404, empty path 400.
+- Unknown job / unknown stem endpoints return 404 JSON errors.
+- CORS header for a foreign Origin.
+- When Demucs is missing: `/api/separate` and `/api/separate-library` return 503 with a clear Demucs message. When Demucs is available (optional local run), traversal returns 403 and a fake upload returns 202/200.
+
+The lifespan worker task cancellation bug found by these tests (`contextlib.suppress(Exception)` did not catch `asyncio.CancelledError` on shutdown) was fixed in `server/main.py`.
+
+## CI and desktop build checks
+
+`.github/workflows/ci.yml` runs on pushes to `main`, pull requests and manual dispatch:
+
+1. `npm install`, `npm run test:midi`, Playwright Chromium install, `npm run test:e2e`.
+2. Python server API tests.
+3. After both pass: Linux `npm run dist:linux` (AppImage + deb) and Windows `npm run dist:win` (NSIS installer + portable exe), each uploading artifacts.
+
+`.github/workflows/release.yml` runs on tags `v*` or manually: builds Linux and Windows packages, then publishes a GitHub Release with the `.exe`, `.AppImage` and `.deb` files and release notes (the release job runs only for tags). CI build success proves packaging/linking, **not** audible playback, SmartScreen/FUSE behavior or target-PC performance. Check the Actions run and the Release page for the latest results.
+
+## Desktop manual checklist (v2.0.0 — still needed on the target PCs)
+
+Windows 11 (Ryzen 9 5950X / RTX 3060 Ti / 32 GB):
+
+1. Run the NSIS installer and the portable exe; confirm the app opens to the studio and SmartScreen behavior is understood (unsigned).
+2. Click Launch Studio; demo loads at 100 BPM/19.2 s. Press Play and confirm audible output and advancing meters.
+3. Open Windows Sound settings from **MIDI → Desktop & audio → Open Sound Settings**.
+4. Set up Voicemeeter routing (or default device) and confirm audio reaches the intended output; note latency.
+5. With the LX25+ connected, confirm it appears in **MIDI input**, enable MIDI, test pads/knobs/fader/keys/pitch bend/mod/footswitch and Learn each transport button if needed.
+6. Install Python 3.11 64-bit and FFmpeg; run **Install Server Prerequisites** and watch the log. Then **Start Local Server**; confirm `http://127.0.0.1:8000/api/health` reports CUDA and `demucs_available: true`; import a song in Neural mode and confirm stems are produced.
+7. Stop the server, confirm UI updates; relaunch the app and confirm MIDI profiles/settings persisted.
+8. Confirm fullscreen toggle and Close behavior (server process stops with the app).
+
+Zorin/Ubuntu (Ryzen 7 2700 / RTX 2070 / 16 GB):
+
+1. Run the AppImage (`chmod +x`, note any FUSE prompt) and install the `.deb`; confirm the app opens.
+2. Repeat audible demo playback, **Open Sound Settings** (pavucontrol/pwvucontrol/GNOME/KDE), and PipeWire/PulseAudio routing checks.
+3. Connect the LX25+; check ALSA/PipeWire MIDI visibility in **MIDI input**, then repeat pad/knob/fader/key/Learn checks.
+4. Install Python 3.11 + `python3-venv` + FFmpeg; run the one-click prerequisite installer, start the local server, confirm CUDA health and a real Demucs separation.
+5. Check profile/settings persistence, server stop on app quit, and that the app stays audible when backgrounded.
+
+## Project file and MIDI Learn/manual checks (PWA and desktop)
+
+1. MIDI → mapping editor: change an action; reload the app; confirm it restored.
+2. Learn a pad CC or knob; confirm it overrides the default and survives reload; Clear restores the default. Learn the keyboard zone from a key.
+3. Switch profiles; test Program Change switching with a controller (or simulate via the virtual surface).
+4. Export Project in Sessions; clear site data or use another browser profile; import the file; confirm MIDI profiles/preferences restore immediately, demo project reloads (accept prompt/auto), and mix/loop/cues/pads restore. Confirm the toast explains that audio is not embedded.
+5. Export WAV/session and re-import the project on a device with the original offline track; confirm pending project settings apply after loading that track.
+6. Panic button and unplugging the controller mid-note: confirm no stuck sampler voices, Vinyl Brake released and stems not toggled twice.
+
 ## Manual iPhone checks
 
 Use Safari or the Home Screen app with the screen on:
@@ -41,15 +132,17 @@ Use Safari or the Home Screen app with the screen on:
 14. Save a session, change the mixer, reload the saved session, and confirm mixer/FX/loop/cue state returns.
 15. With the local server: check `/api/health` from the iPhone, load a server-library track, then use **Preprocess** and confirm a second load is a cache hit.
 
-## Verified automated run
+## Verified automated run (v1.0 PWA + v2.0.0 expansion)
 
-The browser test page was run in the iPhone WebKit preview: **all 5 tests passed**.
+The browser test page was run in the iPhone WebKit preview for v1.0: **all 5 tests passed**. In v2.0.0 CI, the same 5 tests pass in headless Chromium, followed by the app/MIDI E2E flow, the Node MIDI unit tests and the Python server tests. Desktop build results are recorded in the Actions run for the commit; see `docs/RELEASE_NOTES.md` and `docs/HARDWARE_COMPATIBILITY.md` for what these automated runs do **not** prove (physical LX25+, audible desktop audio, target-PC runs, real Demucs CUDA, Spotify login/signing).
 
 - Helpers: `clamp`, `fmtTime`, `fmtBytes` passed.
 - BPM detector: 100 BPM clicks → **100.2 BPM** at offset **0.200 s**; 128 BPM clicks → **127.8 BPM** at offset **0.190 s**.
 - Demo synth: four 19.2 s stereo stems generated; every stem non-silent; peaks ≤ 1.
 - Instant DSP split: four stems sum back to the mix with maximum error **2.26e-8**.
 - FX rack: all ten effects built; 50% Low-pass mapped to **2,191 Hz**; 50% Bass Boost mapped to **+9.0 dB**; bitcrusher fallback curve present.
+
+The v2.0.0 E2E flow (headless Chromium) additionally confirmed: launch with demo (100 BPM, 19.2 s), virtual Pad 1 stem mute toggle, Undo/Redo button state/restoration, virtual Knob 1 LX25+ Preset 4 auto-detection and normalized vocal volume, sampler voice create/release, Program Change profile switch, Panic voice release, 6-tab MIDI view DOM counts (8 pads / 25 keys / 8 knobs / 6 transport / 29 mapping rows / 29 Learn buttons / 4 profiles), virtual Pad 2 mute toggle, mapping-editor action persisted to `localStorage`, Learn override `cc:33@2` then Clear, active-key highlighting, project export/import round-trip (faders, EQ, quantize, Pad 8 mapping) and reload persistence. A mocked Web MIDI page confirmed LX25+ detection, hardware-path pad/note routing, disconnect panic, reconnect and CC 120 All Sound Off. The MIDI unit tests confirmed routing/preset/Learn/guard logic. The server tests confirmed health/library/traversal/CORS/503 paths and the shutdown fix. These are automated/harness checks, not hardware tests.
 
 ## Verified results (initial release)
 
@@ -74,7 +167,7 @@ The browser test page was run in the iPhone WebKit preview: **all 5 tests passed
 
 ## Server test checklist (when a PC is available)
 
-1. Run `install_windows.ps1` (PowerShell) or `install_linux.sh`, then start with the matching run script.
+1. Run `install_windows.ps1` (PowerShell) or `install_linux.sh`, then start with the matching run script; or in the desktop app use **MIDI → Desktop & audio → Install Server Prerequisites**, then **Start Local Server** (the Windows script accepts `-NoPause` for non-interactive installs).
 2. Open `http://127.0.0.1:8000/api/health` on the PC. Confirm `status: ok`, `demucs_available: true`, `cuda: true`, GPU name and model.
 3. POST a small WAV to `/api/separate`. Poll `/api/jobs/{id}` until done. Download all four stems and confirm WAV headers/audio.
 4. Repeat the same file. Confirm the job ID is unchanged and status is done immediately (cache hit).

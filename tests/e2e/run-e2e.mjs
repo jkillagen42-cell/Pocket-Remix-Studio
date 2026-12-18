@@ -88,7 +88,7 @@ try {
     if (msg.type() === 'error') console.log('[browser console error]', msg.text());
   });
 
-  console.log('1/3 Browser DSP tests…');
+  console.log('1/4 Browser DSP tests…');
   await page.goto(`${baseUrl}/tests/index.html`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => {
     const el = document.getElementById('summary');
@@ -104,7 +104,7 @@ try {
   }
   console.log(`   PASS — ${testSummary.text}`);
 
-  console.log('2/3 Launch studio + MIDI simulation + undo/redo…');
+  console.log('2/4 Launch studio + MIDI simulation + undo/redo…');
   pageErrors.length = 0;
   await page.goto(`${baseUrl}/index.html`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => Boolean(window.pocketRemixStudio?.midi), null, { timeout: 30000 });
@@ -194,7 +194,7 @@ try {
   check(profileResult.beforePanic >= 1, 'No sampler voice before panic');
   check(profileResult.afterPanic === 0, 'Panic did not release sampler voices');
 
-  console.log('3/3 MIDI view DOM + rendering…');
+  console.log('3/4 MIDI view DOM + rendering…');
   await page.click('.tab-btn[data-view="midi"]');
   await page.waitForSelector('#view-midi.active');
   const midiDom = await page.evaluate(() => ({
@@ -259,10 +259,183 @@ try {
   });
   check(keyHighlight, 'Virtual keyboard did not highlight the active note');
 
+  // Portable project round-trip: export, mutate mix + MIDI config, import and verify.
+  const projectResult = await page.evaluate(async () => {
+    const api = window.pocketRemixStudio;
+    api.state.stems.vocals.fader = 0.31;
+    api.state.stems.bass.fader = 0.47;
+    api.state.eq.low = 3.5;
+    api.state.quantize = 0.25;
+    const project = api.buildProjectFile();
+    const original = {
+      vocal: api.state.stems.vocals.fader,
+      bass: api.state.stems.bass.fader,
+      eqLow: api.state.eq.low,
+      quantize: api.state.quantize,
+      pad8: api.midi.activeProfile().logicalActions.pad8,
+      format: project.format,
+      version: project.version,
+      hasMidi: Boolean(project.midi && project.midi.profiles && project.midi.profiles.length >= 4),
+      hasTrack: Boolean(project.track && project.track.origin === 'demo'),
+      hasAudio: 'audio' in project || 'blob' in project
+    };
+    api.state.stems.vocals.fader = 0.93;
+    api.state.stems.bass.fader = 0.12;
+    api.state.eq.low = -7;
+    api.state.quantize = 2;
+    api.midi.setAction('pad8', 'loop.toggle:2');
+    await api.applyImportedProject(JSON.parse(JSON.stringify(project)));
+    return {
+      original,
+      restored: {
+        vocal: api.state.stems.vocals.fader,
+        bass: api.state.stems.bass.fader,
+        eqLow: api.state.eq.low,
+        quantize: api.state.quantize,
+        pad8: api.midi.activeProfile().logicalActions.pad8
+      }
+    };
+  });
+  check(projectResult.original.format === 'prs-project', 'Project format marker is missing');
+  check(projectResult.original.version === 2, 'Project version is not 2');
+  check(projectResult.original.hasMidi, 'Project file is missing MIDI profiles/settings');
+  check(projectResult.original.hasTrack, 'Project file is missing the demo track reference');
+  check(projectResult.original.hasAudio === false, 'Project file unexpectedly embeds an audio field');
+  check(Math.abs(projectResult.restored.vocal - 0.31) < 1e-9, `Project import did not restore vocal fader: ${projectResult.restored.vocal}`);
+  check(Math.abs(projectResult.restored.bass - 0.47) < 1e-9, `Project import did not restore bass fader: ${projectResult.restored.bass}`);
+  check(Math.abs(projectResult.restored.eqLow - 3.5) < 1e-9, `Project import did not restore EQ: ${projectResult.restored.eqLow}`);
+  check(Math.abs(projectResult.restored.quantize - 0.25) < 1e-9, `Project import did not restore quantize: ${projectResult.restored.quantize}`);
+  check(projectResult.restored.pad8 === 'loop.toggle:16', `Project import did not restore the MIDI profile mapping: ${projectResult.restored.pad8}`);
+
+  // Persistence across reload: localStorage restores the edited MIDI profile/action.
+  pageErrors.length = 0;
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => Boolean(window.pocketRemixStudio?.midi), null, { timeout: 30000 });
+  const persisted = await page.evaluate(() => {
+    const api = window.pocketRemixStudio;
+    const saved = JSON.parse(localStorage.getItem('prs_midi_profiles_v1') || '[]');
+    const profile = saved.find((p) => p.id === api.midi.activeProfileId());
+    return {
+      action: api.midi.activeProfile().logicalActions.pad8,
+      savedAction: profile?.logicalActions?.pad8 || '',
+      activeProfileId: api.midi.activeProfileId()
+    };
+  });
+  check(persisted.action === 'loop.toggle:16', `Pad 8 action was not restored after reload: ${persisted.action}`);
+  check(persisted.savedAction === 'loop.toggle:16', `Saved MIDI profile did not contain Pad 8 action: ${persisted.savedAction}`);
+  check(persisted.activeProfileId === 'lx25-studio', `Active profile was not restored after reload: ${persisted.activeProfileId}`);
+
   if (pageErrors.length) {
     throw new Error(`Page errors during the desktop web-app checks:\n${pageErrors.join('\n')}`);
   }
-  console.log('   PASS — launch, demo, MIDI routing, undo/redo, virtual surface, mapping editor, Learn, sampler and panic.');
+  console.log('   PASS — launch, demo, MIDI routing, undo/redo, virtual surface, mapping editor, Learn, sampler, panic, project round-trip and reload persistence.');
+
+  console.log('4/4 Mock Web MIDI input: LX25+ detection, note events, disconnect panic, reconnect, CC 120…');
+  const midiContext = await browser.newContext({
+    viewport: { width: 1440, height: 960 },
+    serviceWorkers: 'block'
+  });
+  const midiPage = await midiContext.newPage();
+  const midiErrors = [];
+  midiPage.on('pageerror', (err) => midiErrors.push(String(err)));
+  await midiPage.addInitScript(() => {
+    class FakeMidiInput {
+      constructor(id, name, manufacturer) {
+        this.id = id;
+        this.name = name;
+        this.manufacturer = manufacturer;
+        this.state = 'connected';
+        this.connection = 'open';
+        this.onmidimessage = null;
+        this.onstatechange = null;
+      }
+      send(bytes) {
+        if (this.onmidimessage) this.onmidimessage({ data: new Uint8Array(bytes) });
+      }
+      setConnected(connected) {
+        this.state = connected ? 'connected' : 'disconnected';
+        this.connection = connected ? 'open' : 'closed';
+        if (this.onstatechange) this.onstatechange({ port: this });
+      }
+    }
+    const input = new FakeMidiInput('lx25-test', 'Impact LX25+', 'Nektar');
+    const inputs = new Map([['lx25-test', input]]);
+    window.__fakeMidiInput = input;
+    Object.defineProperty(navigator, 'requestMIDIAccess', {
+      configurable: true,
+      value: async () => ({
+        inputs,
+        outputs: new Map(),
+        sysexEnabled: false,
+        onstatechange: null
+      })
+    });
+  });
+  await midiPage.goto(`${baseUrl}/index.html`, { waitUntil: 'domcontentloaded' });
+  await midiPage.waitForFunction(() => Boolean(window.pocketRemixStudio?.midi), null, { timeout: 30000 });
+  await midiPage.click('#btnLaunch');
+  await midiPage.waitForFunction(() => {
+    const api = window.pocketRemixStudio;
+    return Boolean(api?.state?.launched && api?.engine?.loaded && api?.midi?.getSnapshot().connected);
+  }, null, { timeout: 90000 });
+  const mockConnected = await midiPage.evaluate(() => {
+    const snap = window.pocketRemixStudio.midi.getSnapshot();
+    return {
+      connected: snap.connected, lx25: snap.lx25Detected, name: snap.selectedInputName,
+      inputs: snap.inputs.map((i) => ({ id: i.id, name: i.name, isLx25: i.isLx25, state: i.state }))
+    };
+  });
+  check(mockConnected.connected, 'Mock LX25+ input was not connected');
+  check(mockConnected.lx25, 'Mock Impact LX25+ was not detected as LX25');
+  check(/Impact LX25\+/.test(mockConnected.name), `Unexpected selected input name: ${mockConnected.name}`);
+  check(mockConnected.inputs.length === 1 && mockConnected.inputs[0].state === 'connected', 'Mock input list state is wrong');
+
+  const hardwarePath = await midiPage.evaluate(() => {
+    const api = window.pocketRemixStudio;
+    const input = window.__fakeMidiInput;
+    const beforeMute = api.state.stems.vocals.muted;
+    input.send([0x90, 36, 100]); // Pad 1 on channel 1
+    input.send([0x80, 36, 0]);
+    const afterMute = api.state.stems.vocals.muted;
+    input.send([0x90, 60, 110]); // chromatic sampler note
+    const activeDuring = api.midi.getSnapshot().activeNotes;
+    const voicesDuring = api.midiSampler.voiceCount;
+    input.setConnected(false); // unplug/reconnect path
+    const afterDisconnect = {
+      connected: api.midi.getSnapshot().connected,
+      active: api.midi.getSnapshot().activeNotes,
+      voices: api.midiSampler.voiceCount
+    };
+    input.setConnected(true);
+    const afterReconnect = {
+      connected: api.midi.getSnapshot().connected,
+      name: api.midi.getSnapshot().selectedInputName
+    };
+    input.send([0x90, 62, 100]);
+    const voicesBeforeAllOff = api.midiSampler.voiceCount;
+    input.send([0xB0, 120, 0]); // All Sound Off
+    return {
+      beforeMute, afterMute, activeDuring, voicesDuring,
+      afterDisconnect, afterReconnect,
+      voicesBeforeAllOff,
+      afterAllOff: { active: api.midi.getSnapshot().activeNotes, voices: api.midiSampler.voiceCount }
+    };
+  });
+  check(hardwarePath.afterMute === !hardwarePath.beforeMute, 'Hardware-path Pad 1 did not toggle vocals mute');
+  check(hardwarePath.activeDuring >= 1, 'Mock note-on was not tracked by the stuck-note guard');
+  check(hardwarePath.voicesDuring >= 1, 'Mock keyboard note did not start a sampler voice');
+  check(hardwarePath.afterDisconnect.connected === false, 'Disconnected mock input still reads connected');
+  check(hardwarePath.afterDisconnect.active === 0, 'Disconnect did not release active notes');
+  check(hardwarePath.afterDisconnect.voices === 0, 'Disconnect did not release sampler voices');
+  check(hardwarePath.afterReconnect.connected === true, 'Reconnected mock input did not return to connected');
+  check(/Impact LX25\+/.test(hardwarePath.afterReconnect.name), 'Reconnect lost the selected LX25+ input');
+  check(hardwarePath.voicesBeforeAllOff >= 1, 'Sampler did not start a voice before CC 120');
+  check(hardwarePath.afterAllOff.active === 0 && hardwarePath.afterAllOff.voices === 0, 'CC 120 did not release all notes/voices');
+  if (midiErrors.length) {
+    throw new Error(`Page errors during mock Web MIDI checks:\n${midiErrors.join('\n')}`);
+  }
+  await midiContext.close();
+  console.log('   PASS — mock Impact LX25+ detection, hardware-path pad/note routing, disconnect panic, reconnect and CC 120.');
   console.log('All end-to-end checks passed.');
 } finally {
   await browser.close().catch(() => {});

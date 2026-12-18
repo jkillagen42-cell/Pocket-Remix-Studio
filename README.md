@@ -1,8 +1,8 @@
 # Pocket Remix Studio
 
-A touch-first stem remixing studio for iPhone 11, built as an installable Progressive Web App. It is a real four-stem Web Audio instrument, not a mock: every fader, loop, cue, effect, meter, recording and export is wired to live audio.
+A touch-first stem remixing studio for iPhone 11, built as an installable Progressive Web App, plus a cross-platform **Windows 11 / Linux desktop workstation** with a full **Nektar Impact LX25+ MIDI** layer. It is a real four-stem Web Audio instrument, not a mock: every fader, loop, cue, effect, meter, recording and export is wired to live audio.
 
-No paid APIs, accounts, subscriptions or mandatory cloud processing. The demo song, stem split, mixing, effects, recording and WAV bounce work on-device.
+No paid APIs, accounts, subscriptions or mandatory cloud processing. The demo song, stem split, mixing, effects, recording and WAV bounce work on-device. The desktop app adds Web MIDI permission handling, a virtual LX25+ surface, performance profiles with MIDI Learn, portable project files, and one-click management of the optional local neural server.
 
 ## Install on iPhone 11
 
@@ -10,13 +10,34 @@ No paid APIs, accounts, subscriptions or mandatory cloud processing. The demo so
 2. Tap **Share → Add to Home Screen → Add**.
 3. Launch **Pocket Remix** from the Home Screen. Tap **Launch Studio** once; iOS requires this gesture to unlock Web Audio.
 4. The original synthesized demo track **Neon Nights (100 BPM)** loads automatically. Press **Play**, or import your own audio from **Music**.
+5. For MIDI, open the **MIDI** tab → **Enable MIDI** (where Safari exposes Web MIDI) or use the built-in virtual LX25+ surface. The desktop app is the guaranteed Web MIDI path.
 
-Portrait and landscape both work. Rotate the phone with rotation lock off; the layout switches to a compact two-column console in landscape.
+Portrait and landscape both work, including the six-tab bar (Remix, MIDI, Music, Spotify, Sessions, Guide).
 
 > The preview must be opened over **HTTPS** (or localhost) for AudioWorklet, the pitch shifter and the service worker. A plain `http://192.168.x.x` address is not a secure context on iOS, so key lock and offline caching fall back or fail.
 
+## Install on Windows 11 and Linux (desktop)
+
+Download the artifacts from the repository’s **GitHub Release** page (the `Release` workflow publishes them when tests and builds pass):
+
+- **Windows 11 x64:** `Pocket-Remix-Studio-Setup-<version>-x64.exe` (NSIS installer) or `Pocket-Remix-Studio-Portable-<version>-x64.exe` (portable).
+- **Linux x64 (Zorin/Ubuntu compatible):** `Pocket-Remix-Studio-<version>-x64.AppImage` or `Pocket-Remix-Studio-<version>-x64.deb`.
+
+Double-click to install or run; no terminal is needed for normal use. Builds are unsigned, so Windows SmartScreen may warn about an unknown publisher. The desktop app serves the studio through the secure local `prs://app/index.html` protocol, enables Web MIDI, and adds the MIDI view’s desktop controls. Linux AppImage may need FUSE 2 or `--appimage-extract-and-run` depending on the distribution.
+
+The desktop packages include the optional `server/` scripts but **not** Python, FFmpeg, PyTorch or Demucs model weights. Install Python 3.10–3.12 (64-bit on Windows, with `python3-venv` on Linux) and FFmpeg separately. In **MIDI → Desktop & audio**, **Install Server Prerequisites** runs the bundled installer with live log output, and **Start Local Server** launches it on `http://127.0.0.1:8000` and waits for `/api/health`. The server workspace lives in the app’s user-data folder, not in the installed program directory.
+
+### MIDI
+
+Connect a Nektar **Impact LX25+** over USB (Pad Map 1; hardware Presets 1/4/5 are auto-detected) or any USB MIDI controller (**Universal MIDI** profile + Learn). Default LX25+ Studio mapping: Pads 1–4 toggle stems, Pads 5–6 trigger captured samples, Pads 7–8 toggle 4/8-beat loops; Knobs 1–4 stem volumes, Knob 5 low-pass, Knob 6 high-pass, Knob 7 effects intensity, Knob 8 loop length; Fader master volume; keys play the chromatic sampler; pitch bend shifts active keys ±2 semitones; mod wheel is effect modulation; footswitch toggles Play/Pause. Every one of the 29 logical controls is editable in the visual mapping editor with MIDI Learn, and four switchable profiles plus custom profiles are auto-saved. **No physical LX25+ was available for v2.0.0 testing** — transport CC 102–107 is a community convention and can be learned; see [docs/MIDI_GUIDE.md](docs/MIDI_GUIDE.md).
+
 ## What works
 
+- **MIDI controller layer**: Nektar Impact LX25+ profile, Universal MIDI profile, LX25+ Studio / Live Remix / Sampler profiles, Program Change profile switching, auto-detect for official LX25+ Presets 1/4/5, input selection/reconnect, channel filter, input monitor, MIDI Learn for every control, keyboard-zone Learn, 20-second stuck-note guard, CC 120/121/123 panic and a manual Panic button.
+- **Virtual LX25+ surface**: 6 transport buttons, 8 pads, 25 chromatic keys, 8 knobs, fader, pitch bend, mod wheel and footswitch using the same simulated MIDI path as hardware, so everything can be tested without a controller.
+- **Chromatic sampler**: first captured sample pitched from C4, or a built-in three-oscillator synth; 12 voices with oldest-voice stealing, velocity, vibrato and ±2 semitone pitch bend.
+- **Desktop workstation**: Windows 11 x64 installer/portable, Linux AppImage/deb, secure local protocol, Web MIDI permissions, background audio, one-click local server install/start/stop with log, OS sound-settings shortcut, detected audio outputs, fullscreen. Audio follows the OS default route (Voicemeeter on Windows, PipeWire/PulseAudio/ALSA on Linux); no ASIO/Voicemeeter API or fake loopback.
+- **Portable project files & undo/redo**: `.prs.json` export/import of current remix, sessions, preferences and MIDI profiles/settings (audio is not embedded), Redo beside Undo, and continuous MIDI knob/fader gestures grouped into one undo step.
 - **Four-stem mixing console**: Vocals, Drums, Bass and Other with large touch faders, mute, solo, post-fader animated meters, interactive waveform, play/pause/seek/restart, master fader and master meter.
 - **Independent key lock**: native playback rate controls tempo; an AudioWorklet granular pitch shifter compensates pitch so the Pitch slider works in semitones without changing BPM. If AudioWorklet cannot load, the UI falls back to turntable-linked tempo/pitch and says so.
 - **BPM and beat grid**: automatic BPM/phase detection on import, plus Tap and Edit (Advanced mode). All performance actions use the grid.
@@ -93,7 +114,11 @@ No client secret is stored. OAuth uses Authorization Code + PKCE in the browser.
 | Spotify PKCE browse/control | Implemented, requires your Client ID | UI, redirect URI, empty-ID validation and error handling verified. Real login, library browsing and playback need your Spotify app/Premium and were not signed in during automated testing. |
 | Spotify Web Playback SDK in browser | Implemented as optional | Depends on Spotify Premium, browser support and Spotify policy; fall back to remote control if unavailable. |
 | BPM / beat-grid detector | Heuristic, verified on clicks | Synthetic click tracks: 89.8 for 90 BPM, 100.1–100.2 for 100, 127.8 for 128, 139.8 for 140; offsets within ~40 ms. The syncopated demo's exported mix was read as 133.6 instead of 100, so Tap/Edit BPM is provided and the demo uses the exact 100 BPM grid. |
-| Automated browser test page | Verified | `tests/` ran on the iPhone WebKit preview: 5 of 5 tests passed, including stem-sum error 2.26e-8, ten FX racks, and 100/128 BPM click detection. |
+| Automated browser test page | Verified (v1.0) | `tests/` ran on the iPhone WebKit preview: 5 of 5 tests passed, including stem-sum error 2.26e-8, ten FX racks, and 100/128 BPM click detection. `npm run test:e2e` runs the same suite plus desktop/MIDI flows in headless Chromium in CI. |
+| MIDI engine, LX25+ profiles, Learn, sampler, virtual surface | Code complete; automated tests | Node unit tests (`npm run test:midi`) and headless browser E2E in CI. No physical LX25+ hardware testing; transport CC defaults may need Learn. |
+| Windows 11 / Linux desktop packages | CI build; needs hands-on run | Electron shell, NSIS/portable/AppImage/deb targets and workflows added. Not launched/auditioned on the target Ryzen PCs; unsigned builds. |
+| One-click local server install/start/stop (desktop) | Code complete; needs first-run check | Copies bundled server to user data, streams install logs, starts `127.0.0.1:8000`. Python 3.10–3.12 + FFmpeg are separate prerequisites; PyTorch/Demucs download on first install. |
+| Python server API tests | Automated | `pytest tests/server` covers health, library listing/streaming, traversal protection, CORS and missing-Demucs paths without requiring PyTorch/Demucs. |
 | In-browser neural separation | Not bundled | Feasible via ONNX/WASM but heavy for iPhone 11 (see docs/RESEARCH.md). Use the server instead. |
 | Remixing Spotify/Apple Music/DRM streams | Unsupported | DRM/policy. Import files you own or are authorized to remix. |
 | Background/lock-screen audio processing | Unsupported on iOS web apps | iOS suspends Web Audio when locked/backgrounded; plain media playback can continue but live stem remixing does not. Bluetooth adds latency. |
@@ -124,16 +149,44 @@ js/demo-song.js            original procedurally synthesized demo
 js/library.js              IndexedDB offline library
 js/server-client.js        local Demucs server client
 js/spotify.js              official Spotify PKCE/Web API/SDK
+js/midi-profiles.js        LX25+ presets, profiles, Learn, stuck-note guard
+js/midi-engine.js          Web MIDI access, monitoring, dispatch, profiles
+js/midi-sampler.js         chromatic Web Audio sampler/synth voices
+js/desktop-bridge.js       browser/Electron bridge (window.prsDesktop)
+desktop/main.js            Electron shell: prs:// protocol, MIDI permissions, server manager
+desktop/preload.js         secure preload bridge
+desktop/make-ico.mjs       generates the Windows ICO and Linux PNG icons
 server/main.py             optional FastAPI + Demucs server
 server/README.md           local server setup, API and troubleshooting
+docs/MIDI_GUIDE.md         LX25+ mapping, profiles, Learn, panic and desktop routing
+docs/HARDWARE_COMPATIBILITY.md  target-PC, audio-stack and controller compatibility report
+docs/RELEASE_NOTES.md      v2.0.0 changes, downloads, verification and limits
 docs/RESEARCH.md             technical research, sources and trade-offs
 docs/PROJECT_STATUS.md       verified progress, known issues, unfinished checks, code map
 docs/TESTING.md              browser tests, manual iPhone checklist and server checks
 ROADMAP.md                    next milestones and platform boundaries
 tests/index.html              browser-run automated tests (open /tests/ on the same origin)
 tests/run-tests.js            helper, BPM, demo, instant-split and FX-rack checks
+tests/node/midi-profiles.test.mjs  Node unit tests for MIDI routing/profiles/Learn/guard
+tests/e2e/run-e2e.mjs        headless Chromium E2E for DSP + desktop/MIDI flows
+tests/server/test_server.py  Python API tests for the optional local server
+.github/workflows/ci.yml     CI: unit tests, E2E, server tests, Linux/Windows builds
+.github/workflows/release.yml  tag-triggered builds + GitHub Release assets
+package.json                 Electron/electron-builder/Playwright pins and build config
 ```
 
 Serve the folder over HTTPS, or run `python -m http.server` locally for desktop inspection. The service worker is registered only on HTTPS/localhost. Open `/tests/` from the same origin to run the browser tests.
 
-For verified progress and continuation notes, read [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md). For the test protocol and measured results, see [docs/TESTING.md](docs/TESTING.md). For deeper technical findings and sources, see [docs/RESEARCH.md](docs/RESEARCH.md). Future work is in [ROADMAP.md](ROADMAP.md).
+Node/desktop development:
+
+```bash
+npm install
+npm run test:midi        # MIDI profiles, routing, Learn, stuck-note guard
+npx playwright install chromium
+npm run test:e2e         # browser DSP suite + desktop/MIDI end-to-end checks
+npm start                # launch the Electron desktop shell in development
+npm run dist:win         # Windows NSIS installer + portable exe (run on Windows)
+npm run dist:linux       # Linux AppImage + deb (run on Linux)
+```
+
+For verified progress and continuation notes, read [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md). For the test protocol and measured results, see [docs/TESTING.md](docs/TESTING.md). For deeper technical findings and sources, see [docs/RESEARCH.md](docs/RESEARCH.md). For MIDI mapping and desktop routing, see [docs/MIDI_GUIDE.md](docs/MIDI_GUIDE.md). Future work is in [ROADMAP.md](ROADMAP.md).

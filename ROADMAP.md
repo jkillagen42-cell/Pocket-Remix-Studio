@@ -1,8 +1,24 @@
 # Pocket Remix Studio — Roadmap
 
-Current release: **v1.0 — initial requested scope implemented**. See [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) for what is verified and what still needs hardware validation.
+Current release: **v2.0.0 — desktop and MIDI workstation expansion**. The original v1.0 iPhone PWA scope remains implemented. See [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md), [docs/MIDI_GUIDE.md](docs/MIDI_GUIDE.md) and [docs/HARDWARE_COMPATIBILITY.md](docs/HARDWARE_COMPATIBILITY.md).
 
-This roadmap covers work that builds naturally on the shipped app. It is not a list of known bugs; bugs and unfinished checks live in the project status document.
+This roadmap covers work that builds naturally on the shipped app. Bugs, failed checks and unverified hardware live in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
+
+## Shipped in v2.0.0
+
+- Electron desktop shell for Windows 11 x64 (NSIS installer + portable exe) and Linux x64 (AppImage + deb, Zorin/Ubuntu compatible).
+- Secure local app protocol, Web MIDI session permissions, background audio and one-click local neural server install/start/stop with live log.
+- Nektar Impact LX25+ profiles, Preset 1/4/5 auto-detection, 29-control visual mapping editor, MIDI Learn, four profiles, Program Change switching, channel filter, input monitor, stuck-note guard/panic, virtual LX25+ surface and chromatic sampler.
+- Redo history, grouped continuous MIDI undo, portable `.prs.json` project export/import (audio not embedded).
+- Node unit tests, headless Chromium E2E, Python server API tests, CI build workflows and tag-triggered GitHub Releases.
+
+## Next — hardware validation and polish
+
+- **Physical Nektar Impact LX25+ verification** on Windows, Linux and (where Web MIDI exists) iPhone/iPad with a USB adapter. Confirm Pad Map 1, Presets 1/4/5 auto-detection, transport CC behavior and footswitch polarity; adjust defaults or firmware notes if needed.
+- **First-run desktop check on the target PCs**: Ryzen 9 5950X / RTX 3060 Ti / 32 GB Windows 11 with Voicemeeter, and Ryzen 7 2700 / RTX 2070 / 16 GB Zorin with PipeWire/PulseAudio; audible latency, AppImage FUSE, `.deb` dependencies and one-click server install.
+- **Code signing**: Windows Authenticode certificate for installer/portable, optional Linux repository/signature. Remove SmartScreen warnings.
+- **Relative encoder support and soft takeover** for the LX25+ knobs, 14-bit CC pairs, chooseable input channel per profile and MIDI Out feedback/LED control.
+- **ARM64 builds** for Linux (and Windows on ARM) if needed; current build scripts target x64.
 
 ## M1 — Native iOS companion shell
 
@@ -10,7 +26,7 @@ Goal: remove browser/PWA limits without changing the stem engine.
 
 - Wrap the existing static PWA in a small SwiftUI/WKWebView app with an `AVAudioSession` configured for playback and background audio.
 - Add a native Share/Export bridge so WAV bounces and live takes can be saved to Files or shared to other audio apps.
-- Keep the same local-first data model and import path; no cloud account required.
+- Add native Core MIDI bridging if Web MIDI in WKWebView is insufficient for the LX25+.
 - Investigate `WKWebView` audio interruption handling and restore the `AudioContext` after calls/Siri.
 - Add an optional iOS Live Activity / Now Playing integration for the active remix session.
 
@@ -28,28 +44,29 @@ Goal: real AI stem separation with no PC when the phone is capable enough.
 
 - Add downbeat, key and phrase detection alongside BPM; allow manual grid offset nudging.
 - Add tempo/key lock indicator per stem and automatic beat-matched scene changes.
-- Add MIDI over USB/Bluetooth where Safari supports Web MIDI, plus a native bridge later if needed.
 - Add more pad actions: roll rate ramps, quantized scene launch, loop crossfades, stutter pitch sweeps.
 - Add four-deck mode with per-deck stem routing and crossfader.
+- Add MIDI clock/transport sync, MIDI Out mirroring and controller LED feedback.
 
 ## M4 — Library, projects and sharing
 
-- Add named projects that contain multiple songs, cue banks and scene chains.
-- Add session export/import as a portable file (without embedding copyrighted audio).
+- Add named multi-song projects with scene chains and cue banks across tracks.
 - Add stem-cache management per song and a quick "free up space" action.
 - Add optional local-network library browsing over WebDAV/SMB through the companion server.
 - Add batch AI preprocessing with progress across multiple songs and resumable jobs.
+- Extend `.prs.json` with optional stem-cache references or content-hash linking so desktop projects can auto-recover imported audio without embedding copyrighted files.
 
 ## M5 — Verification and contributor workflow
 
-- Add browser automation for the existing [tests page](tests/index.html) and run it in CI.
-- Add a Python test suite for `server/main.py` (cached jobs, range streaming, CORS, error paths).
 - Add a repeatable real-device checklist for iPhone 11 audio latency, lock-screen behavior and Bluetooth.
-- Add a local server packaging path (PyInstaller or a signed installer) without bundling model weights.
-- Add release notes and semantic version tags for each milestone.
+- Add desktop automation smoke tests that launch the packaged Electron app on Windows/Linux CI.
+- Add a release-signing path and SHA-256 checksums alongside GitHub Release assets.
+- Measure Demucs speed/VRAM on the RTX 3060 Ti and RTX 2070 and record results in the compatibility report.
+- Add a local server packaging path (PyInstaller or bundled runtime) without bundling model weights.
 
 ## Platform limits we are not planning to fake
 
 - Spotify, Apple Music and other DRM streams cannot be exposed as raw audio for stem processing; keep them as official playback/control integrations.
-- iOS web apps cannot process audio while the screen is locked; a native shell is the path for background processing.
+- iOS web apps cannot process audio while the screen is locked or run a local Python server; the native shell is the path for background processing.
 - True independent stem remixing from Spotify streams is outside Spotify's Developer Policy unless Spotify changes its platform.
+- Voicemeeter/PipeWire routing is OS-level; the app will not pretend to bundle an ASIO or virtual audio driver.

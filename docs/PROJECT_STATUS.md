@@ -1,8 +1,24 @@
 # Pocket Remix Studio — Project Status
 
-Last verified build: initial release in the iPhone WebKit preview (iPhone OS 18.7, AppleWebKit 605.15 / Mobile, 48 kHz AudioContext).
+Last verified build: **v2.0.0 desktop/MIDI expansion** — automated checks run in GitHub Actions (Node MIDI unit tests, headless Chromium browser E2E, Python server API tests, Linux/Windows package builds). The v1.0 PWA was verified in the iPhone WebKit preview (iPhone OS 18.7, AppleWebKit 605.15 / Mobile, 48 kHz AudioContext). See [docs/TESTING.md](TESTING.md) for the exact latest run results and [docs/RELEASE_NOTES.md](RELEASE_NOTES.md) for the v2.0.0 scope.
 
-## Progress snapshot
+**v2.0.0 verification boundary:** the Windows/Linux executables are built in CI but were **not launched on the target Ryzen PCs**, and **no physical Nektar Impact LX25+ was tested**. Audible desktop audio, Voicemeeter/PipeWire/PulseAudio routing, Electron Web MIDI with real hardware and real Demucs CUDA runs remain hands-on checks. Everything else below is either verified automatically or explicitly marked as pending.
+
+## v2.0.0 expansion snapshot
+
+| Area | Progress | State |
+| --- | --- | --- |
+| Electron desktop shell (Windows 11 x64, Linux x64) | Complete; package builds in CI | Secure `prs://` protocol, Web MIDI permission handlers, background audio, single-instance lock, external links, one-click server manager and OS sound settings shortcut. Not run on the target PCs; builds unsigned. |
+| Nektar Impact LX25+ MIDI layer | Complete; automated tests | Pad Map 1 notes 36–43, official Preset 1/4/5 auto-detection, configurable preset, profiles, channel filter, input monitor, reconnect, stuck-note guard and panic. **Physical LX25+ unverified; transport CC 102–107 is a Learnable community convention.** |
+| Profiles, mapping editor and MIDI Learn | Complete; automated tests | Four built-in profiles + custom profiles, Program Change switching, 29 logical controls, any-action dropdowns, exact-channel Learn overrides, conflict removal, keyboard-zone Learn, auto-save/restore and JSON export. |
+| Virtual LX25+ surface and chromatic sampler | Complete; automated tests | 6 transport buttons, 8 pads, 25 keys, 8 knobs, fader, bend, mod, footswitch. Sampler uses first captured sample or synth, 12 voices, pitch bend ±2 semitones, vibrato. |
+| Redo history and grouped continuous MIDI undo | Complete; automated tests | Undo/Redo buttons, Ctrl/Cmd+Z / Shift+Z / Y, redo cleared on new change, ~450 ms gesture grouping. |
+| Portable `.prs.json` project files | Complete | Exports remix/session/preferences/MIDI config; import applies MIDI/prefs immediately and mixer/cues/loop/pads when the matching track is loaded (demo can reload). Audio is not embedded. Export not covered by automated test yet. |
+| Desktop one-click local server manager | Complete; needs hands-on first run | Copies bundled server scripts to user-data, streams install log, installs PyTorch/Demucs, starts/stops on 127.0.0.1:8000, waits for health, fills URL. Python + FFmpeg remain prerequisites. |
+| Automated tests/CI/releases | Complete; see TESTING.md | Node unit tests, Chromium E2E, Python API tests, CI build matrix and tag-triggered GitHub Release workflow. Desktop build/log results are recorded in the latest CI run. |
+| Original v1.0 PWA scope | Preserved | All v1.0 features and caveats below still apply. Six-tab UI, MIDI view, project files and new modules added; service worker bumped to `pocket-remix-v3`. |
+
+## v1.0 progress snapshot (still true for the PWA)
 
 **Initial requested scope: 100% implemented.** The app is a working installable PWA with a real Web Audio engine, not a UI mockup.
 
@@ -48,17 +64,23 @@ The browser-run test page is at [tests/index.html](../tests/index.html) (open it
 7. **In-browser neural ONNX separation is not bundled.** Research showed it is feasible but slow and memory-heavy on an iPhone 11. The server path is provided instead.
 8. **Spotify streams are not remixable.** Spotify's platform/DRM/policy is the boundary; the app keeps Spotify playback official and only processes imported owned/authorized files.
 9. **Service worker was unavailable in the preview WebKit view.** Offline app-shell installation and Safari's manual Add to Home Screen still need a normal Safari check.
-10. **The optional Demucs server has not been run on the user's PCs.** Its install/run scripts, caching, CORS, queue and CUDA-OOM fallback are implemented and reviewed but need a first run on Windows/Linux.
+10. **The optional Demucs server has not been run on the user's PCs.** Its install/run scripts, caching, CORS, queue and CUDA-OOM fallback are implemented and reviewed; Python API tests run without PyTorch/Demucs. The desktop one-click install/start/stop path needs a first real run on Windows 11 and Zorin.
+11. **No physical Nektar Impact LX25+ was tested in v2.0.0.** Pad notes and Preset 1/4/5 CCs come from Nektar's official manual; transport CC 102–107 is a community Ardour convention. Use Learn if your unit sends different messages.
+12. **Desktop binaries are CI-built and unsigned.** They were not launched or auditioned on the Ryzen 9 5950X / RTX 3060 Ti / 32 GB Windows 11 PC or the Ryzen 7 2700 / RTX 2070 / 16 GB Zorin PC. SmartScreen warnings, AppImage FUSE, `.deb` dependencies, Voicemeeter and PipeWire/PulseAudio/ALSA routing, and Electron Web MIDI permission with a real controller need hands-on checks.
+13. **Web MIDI availability varies in browsers/iOS.** The desktop app registers MIDI permissions itself; the PWA depends on Safari's Web MIDI support and the secure-context permission prompt. The virtual LX25+ surface works everywhere.
+14. **Headless E2E has no audible output and no physical MIDI ports.** It verifies JS/Web Audio graph paths, DOM, MIDI routing/simulation, undo/redo, mapping editor/Learn, sampler voice counting and panic, but not speakers, latency, or hardware reconnection.
+15. **Project import does not embed audio.** Pointing at the same offline library entry or loading the matching track is required; for non-demo tracks without matching IDs, pending project settings wait for the next loaded track. No automated test covers project import/export yet.
 
 ## Unfinished features / next validation
 
-- Native iOS shell for background audio and Files sharing (roadmap M1).
+- Native iOS shell for background audio, Files sharing and native Core MIDI if needed (roadmap M1).
 - On-device neural separation via ONNX/WASM (M2).
+- Physical LX25+ validation on Windows/Linux/iPhone (pad map, presets, transport CCs, footswitch), plus relative encoders/soft takeover/MIDI Out.
 - Real-account Spotify login/playback validation and Web Playback SDK check on Safari/home-screen.
-- Demucs first-run on RTX 3060 Ti and RTX 2070 (VRAM, speed, FFmpeg formats).
+- Demucs first-run on RTX 3060 Ti and RTX 2070 (VRAM, speed, FFmpeg formats) via manual scripts and desktop one-click installer.
+- Desktop launch/audible test on the target Windows 11 and Zorin PCs; Voicemeeter/PipeWire/PulseAudio routing check.
 - First foreground live recording take.
-- Automated browser CI for [tests/index.html](../tests/index.html) and Python tests for [server/main.py](../server/main.py).
-- Packaged local-server installer.
+- Code signing and checksums for desktop artifacts; packaged local server installer/runtime.
 
 ## Code map
 
@@ -76,17 +98,32 @@ The browser-run test page is at [tests/index.html](../tests/index.html) (open it
 | `js/library.js` | ArrayBuffer-based IndexedDB offline library. |
 | `js/server-client.js` | Client for the optional local Demucs server. |
 | `js/spotify.js` | Official PKCE, Web API browsing/control and Web Playback SDK layer. |
-| `server/` | Optional FastAPI + Meta Demucs server, Windows/Linux setup scripts. |
-| `tests/` | Browser-run test page and test runner. |
+| `server/` | Optional FastAPI + Meta Demucs server, Windows/Linux setup scripts (Windows installer supports `-NoPause` for the desktop app). |
+| `js/midi-profiles.js` | Pure LX25+ presets, logical controls/actions, default profiles, Learn overrides, source display and StuckNoteGuard. |
+| `js/midi-engine.js` | Web MIDI access, hot-plug reconnection, channel filter, preset detection, profiles, Learn, Program Change, monitoring, panic and virtual simulations. |
+| `js/midi-sampler.js` | Chromatic sample/synth voices, pitch bend, vibrato, voice stealing and release paths. |
+| `js/desktop-bridge.js` | Browser/Electron abstraction and fallback messages; no Electron-only APIs leak into the PWA. |
+| `desktop/main.js`, `desktop/preload.js`, `desktop/make-ico.mjs` | Electron shell: `prs://` protocol, MIDI/audio permissions, server workspace copy/install/start/stop/log, OS sound settings, fullscreen, secure IPC bridge, ICO/PNG icon generation. |
+| `package.json` | Pinned Electron 31.7.7, electron-builder 25.1.8, Playwright 1.49.1, png-to-ico 2.1.8; NSIS/portable/AppImage/deb config. |
+| `tests/index.html`, `tests/run-tests.js` | Browser-run test page (existing DSP checks). |
+| `tests/node/midi-profiles.test.mjs` | Node unit tests: presets, routing, profiles, Learn, keyboard zone, sources, StuckNoteGuard. |
+| `tests/e2e/run-e2e.mjs` | Headless Chromium E2E: DSP page, app launch/demo, MIDI simulation, undo/redo, virtual surface DOM, mapping editor persistence, Learn, sampler, panic. |
+| `tests/server/test_server.py` | Python API tests without PyTorch/Demucs. |
+| `.github/workflows/ci.yml`, `release.yml` | CI tests/builds and tag-triggered release assets. |
 | `docs/RESEARCH.md` | Research findings, sources, architecture decisions and benchmark notes. |
+| `docs/MIDI_GUIDE.md`, `docs/HARDWARE_COMPATIBILITY.md`, `docs/RELEASE_NOTES.md` | MIDI mapping/setup guide, compatibility/verification report and v2.0.0 release notes. |
 | `ROADMAP.md` | Future milestones and platform boundaries. |
 
 ## How another agent should continue
 
-1. Read [README.md](../README.md), [docs/RESEARCH.md](RESEARCH.md) and this file.
-2. Run the PWA preview on an iPhone/Safari, open `/tests/` from the same origin, and run the browser tests.
-3. Check the known issues list before changing audio-engine or storage code.
-4. Preserve the ArrayBuffer IndexedDB format and retry/timeout guards; they work around verified WebKit suspension/abort behavior.
-5. Do not route Spotify audio through the stem graph; it is DRM-protected and Spotify policy disallows altering it.
-6. If adding native iOS wrappers, keep the PWA as the reference engine and avoid duplicating DSP logic until tests exist.
-7. Update this status file, `ROADMAP.md` and `docs/TESTING.md` with every verified change.
+1. Read [README.md](../README.md), [docs/RESEARCH.md](RESEARCH.md), [docs/MIDI_GUIDE.md](MIDI_GUIDE.md) and this file.
+2. Run `npm run test:midi`, `npm run test:e2e` (after `npx playwright install chromium`) and `python -m pytest tests/server -q`; check GitHub Actions for desktop builds.
+3. Do not claim Windows/Linux desktop or physical LX25+ verification without real run logs/artifacts or hardware evidence. Transport CC 102–107 and Preset 2/3 behavior are explicitly unverified on hardware.
+4. Open the PWA preview on an iPhone/Safari, open `/tests/` from the same origin, and run the browser tests; verify MIDI view/Web MIDI availability and the new project import/export on-device.
+5. Check the known issues list before changing audio-engine, storage or MIDI routing code.
+6. Preserve the ArrayBuffer IndexedDB format and retry/timeout guards; they work around verified WebKit suspension/abort behavior.
+7. Preserve `messageToSource().value01` normalization for CC/note messages; continuous MIDI actions and sampler velocity depend on it.
+8. Preserve the stuck-release rule in `MidiController._releaseEntry` (only `synth.play`/momentary actions receive off-dispatches) so panic/blur does not retrigger pads or toggle stems.
+9. Do not route Spotify audio through the stem graph; it is DRM-protected and Spotify policy disallows altering it.
+10. If adding native iOS wrappers, keep the PWA as the reference engine and avoid duplicating DSP logic until tests exist.
+11. Update this status file, `ROADMAP.md`, `docs/TESTING.md`, `docs/RELEASE_NOTES.md` and `docs/HARDWARE_COMPATIBILITY.md` with every verified change.
