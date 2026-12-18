@@ -41,7 +41,7 @@ This release keeps the iPhone PWA and adds a cross-platform desktop workstation,
 | Platform | Files |
 | --- | --- |
 | Windows 11 x64 | `Pocket-Remix-Studio-Setup-2.0.0-x64.exe` (installer), `Pocket-Remix-Studio-Portable-2.0.0-x64.exe` |
-| Linux x64 (Zorin/Ubuntu) | `Pocket-Remix-Studio-2.0.0-x64.AppImage`, `Pocket-Remix-Studio-2.0.0-x64.deb` |
+| Linux x64 (Zorin/Ubuntu) | `Pocket-Remix-Studio-2.0.0-x86_64.AppImage`, `Pocket-Remix-Studio-2.0.0-amd64.deb` |
 | iPhone 11 | Existing PWA preview URL; install via Safari → Share → Add to Home Screen |
 
 Builds are **unsigned**; Windows SmartScreen may warn. The CI/release builds are produced on GitHub-hosted runners, and artifacts are linked from the GitHub Release when the release workflow succeeds. If a build fails, no desktop artifacts are published for that run.
@@ -51,9 +51,9 @@ Builds are **unsigned**; Windows SmartScreen may warn. The CI/release builds are
 Automated checks in this release:
 
 - Node MIDI unit tests (routing, detection, Learn, stuck-note guard).
-- Browser E2E in headless Chromium (DSP tests + app launch with demo + MIDI simulation + undo/redo + mapping editor/Learn + sampler/panic + DOM checks).
+- Browser E2E in headless Chromium (DSP tests + app launch with demo + MIDI simulation + undo/redo + mapping editor/Learn + sampler/panic + DOM checks + project export/import round-trip + reload persistence + mocked Web MIDI LX25+ detection, disconnect panic, reconnect and CC 120).
 - Python server API tests without Demucs.
-- Windows/Linux desktop builds in CI after tests pass.
+- Windows/Linux desktop builds in CI after tests pass (build and artifact upload passed for the v2.0.0 code in CI); Linux CI also runs an Xvfb Electron smoke test of the `prs://` protocol, preload bridge, IPC and renderer boot.
 
 Not verified in this environment (please treat as pending until checked on your hardware):
 

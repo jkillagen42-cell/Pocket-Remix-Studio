@@ -78,9 +78,9 @@ The lifespan worker task cancellation bug found by these tests (`contextlib.supp
 
 1. `npm install`, `npm run test:midi`, Playwright Chromium install, `npm run test:e2e`.
 2. Python server API tests.
-3. After both pass: Linux `npm run dist:linux` (AppImage + deb) and Windows `npm run dist:win` (NSIS installer + portable exe), each uploading artifacts.
+3. After both pass: the Linux job installs Xvfb/Electron runtime libraries and runs an Electron smoke test (`xvfb-run -a env PRS_SMOKE=1 npx electron --no-sandbox .`). The smoke test waits for `window.pocketRemixStudio.midi` and the `window.prsDesktop` preload bridge, calls the `getInfo` and `getServerStatus` IPC handlers, and fetches `prs://app/sw.js` and `prs://app/css/app.css`; it exits non-zero on failure. This catches `desktop/main.js`/preload/protocol boot errors that packaging alone would miss. The job then builds the AppImage + deb. The Windows job builds the NSIS installer + portable exe. Both upload artifacts.
 
-`.github/workflows/release.yml` runs on tags `v*` or manually: builds Linux and Windows packages, then publishes a GitHub Release with the `.exe`, `.AppImage` and `.deb` files and release notes (the release job runs only for tags). CI build success proves packaging/linking, **not** audible playback, SmartScreen/FUSE behavior or target-PC performance. Check the Actions run and the Release page for the latest results.
+`.github/workflows/release.yml` runs on tags `v*` or manually: builds Linux and Windows packages with `--publish never` (so electron-builder does not look for a GitHub token during the build — the workflow’s release job publishes instead), then publishes a GitHub Release with the `.exe`, `.AppImage` and `.deb` files and release notes (the release job runs only for tags). CI build success proves packaging/linking and (on Linux) that the shell serves the app and boots the renderer, **not** audible playback, Windows SmartScreen, FUSE, target-PC performance or physical MIDI. Check the Actions run and the Release page for the latest results.
 
 ## Desktop manual checklist (v2.0.0 — still needed on the target PCs)
 

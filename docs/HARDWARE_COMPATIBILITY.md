@@ -53,8 +53,8 @@ MIDI limitations: no SysEx, MIDI clock/MTC, MPE, NRPN, 14-bit CC pairs, relative
 | --- | --- | --- |
 | `Pocket-Remix-Studio-Setup-<version>-x64.exe` | Windows 11 x64 | NSIS installer, per-user by default, chooses install directory, creates Start Menu and desktop shortcuts. Not code-signed: Windows SmartScreen may warn about an unknown publisher. |
 | `Pocket-Remix-Studio-Portable-<version>-x64.exe` | Windows 11 x64 | Single-file portable build; extracts/runs without installation. User data still lives under `%APPDATA%`. Not code-signed. |
-| `Pocket-Remix-Studio-<version>-x64.AppImage` | Linux x64 (Zorin/Ubuntu) | `chmod +x` then run. Needs FUSE 2 on some distros or `--appimage-extract-and-run`. |
-| `Pocket-Remix-Studio-<version>-x64.deb` | Debian/Ubuntu/Zorin x64 | Install with `sudo apt install ./Pocket-Remix-Studio-<version>-x64.deb` (or `sudo dpkg -i` + `sudo apt -f install`). |
+| `Pocket-Remix-Studio-<version>-x86_64.AppImage` | Linux x64 (Zorin/Ubuntu) | `chmod +x` then run. Needs FUSE 2 on some distros or `--appimage-extract-and-run`. |
+| `Pocket-Remix-Studio-<version>-amd64.deb` | Debian/Ubuntu/Zorin x64 | Install with `sudo apt install ./Pocket-Remix-Studio-<version>-amd64.deb` (or `sudo dpkg -i` + `sudo apt -f install`). |
 | Existing PWA | iPhone 11 | Unchanged install path: preview HTTPS URL → Safari → Add to Home Screen. Service worker caches the new MIDI/desktop modules too. |
 
 The desktop packages include the static studio files, Electron shell and the optional `server/` scripts. They do **not** include Python, FFmpeg, PyTorch, Demucs or model weights. The built-in installer writes the server workspace to the Electron user-data directory and streams its log in the app; no terminal is required after Python 3.10–3.12 is installed.
@@ -66,10 +66,12 @@ The desktop packages include the static studio files, Electron shell and the opt
 | MIDI profile/routing unit tests (Node) | `npm run test:midi` in CI | — |
 | Browser DSP + launch + MIDI simulation + mapping editor + undo/redo | `npm run test:e2e` in CI (headless Chromium) | Audible output on real speakers; Safari/WebKit real MIDI permissions |
 | Local server API (health, library, traversal, CORS, missing-Demucs errors) | `pytest tests/server` in CI | Real Demucs CUDA job on RTX 3060 Ti and RTX 2070 |
-| Windows NSIS + portable build | CI windows-latest | Launch on the 5950X/3060 Ti PC, SmartScreen behavior, Voicemeeter routing, voice/audio output, LX25+ |
-| Linux AppImage + deb build | CI ubuntu-latest | Launch on Zorin 2700/2070, FUSE/AppImage, PipeWire/PulseAudio routing, LX25+ |
+| Windows NSIS + portable build | CI windows-latest (build + artifact upload passed in v2.0.0 CI) | Launch on the 5950X/3060 Ti PC, SmartScreen behavior, Voicemeeter routing, voice/audio output, LX25+ |
+| Linux AppImage + deb build | CI ubuntu-latest (build + artifact upload passed in v2.0.0 CI) | Launch on Zorin 2700/2070, FUSE/AppImage, PipeWire/PulseAudio routing, LX25+ |
+| Electron shell boot, `prs://` protocol, preload/IPC bridge | Linux CI Electron smoke test under Xvfb (`PRS_SMOKE=1`) requires the renderer/MIDI globals, calls `getInfo`/`getServerStatus`, fetches `sw.js` and CSS over `prs://` | Unpacked Windows Electron launch, real audio device initialization and packaged (asar) smoke run on target PCs |
 | Electron Web MIDI permission path | Code review + desktop E2E of UI (browser mode) | Plug LX25+ into the packaged desktop app and confirm it appears and plays |
 | One-click server install/start/stop | Code review; scripts reviewed | First-run PyTorch install, start on both PCs, Python/FFmpeg prerequisite errors |
+| Browser E2E: project export/import round-trip, reload persistence, mock Web MIDI pad/note, disconnect panic, reconnect, CC 120 | `npm run test:e2e` in CI (headless Chromium) | Actual `.prs.json` file picker/download and pending different-track import; physical device hot-plug |
 | iPhone 11 PWA regression | Initial v1.0 checks; E2E tests the same modules in Chromium | Safari regression after new UI (6-tab bar, MIDI view, project files) |
 
 ## Known platform limits (not faked)

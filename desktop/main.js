@@ -523,6 +523,39 @@ function buildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+async function runSmokeTest() {
+  const deadline = Date.now() + 35000;
+  let lastError = '';
+  while (Date.now() < deadline) {
+    try {
+      const ready = await mainWindow.webContents.executeJavaScript(
+        'Boolean(window.pocketRemixStudio && window.pocketRemixStudio.midi && window.prsDesktop)'
+      );
+      if (ready) {
+        const details = await mainWindow.webContents.executeJavaScript(`(async () => {
+          const info = await window.prsDesktop.getInfo();
+          const status = await window.prsDesktop.getServerStatus();
+          const sw = await fetch('prs://app/sw.js').then((r) => r.ok).catch(() => false);
+          const css = await fetch('prs://app/css/app.css').then((r) => r.ok).catch(() => false);
+          const profile = window.pocketRemixStudio.midi.activeProfileId();
+          return { info, status, sw, css, profile };
+        })()`);
+        if (!details.info || details.info.desktop !== true) throw new Error('desktop info IPC failed');
+        if (!details.status || details.status.desktop !== true) throw new Error('server status IPC failed');
+        if (!details.sw || !details.css) throw new Error('prs:// static files were not served');
+        console.log('[smoke] Electron renderer + prs:// protocol + preload bridge OK', JSON.stringify(details));
+        app.exit(0);
+        return;
+      }
+    } catch (err) {
+      lastError = err?.message || String(err);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+  console.error(`[smoke] Electron smoke test failed: ${lastError || 'renderer did not become ready'}`);
+  app.exit(1);
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1480,
@@ -558,6 +591,14 @@ function createWindow() {
   mainWindow.loadURL(`${APP_SCHEME}://${APP_HOST}/index.html`).catch((err) => {
     console.error('Could not load the Pocket Remix Studio UI', err);
   });
+  if (process.env.PRS_SMOKE === '1') {
+    mainWindow.webContents.once('did-finish-load', () => {
+      runSmokeTest().catch((err) => {
+        console.error('[smoke] crashed', err);
+        app.exit(1);
+      });
+    });
+  }
 }
 
 /* ------------------------------------------------------------------ */

@@ -46,6 +46,15 @@ export PRS_MUSIC_DIR="$HOME/Music"
 
 The scripts use `.venv/bin/python`; do not run with the system Python directly.
 
+## Desktop app (one-click install/start, no terminal)
+
+In the Pocket Remix Studio desktop app (Windows/Linux), open **MIDI → Desktop & audio**:
+
+- **Install Server Prerequisites** copies this `server/` folder into the app's user-data directory and runs `install_windows.ps1 -NoPause` (PowerShell) or `install_linux.sh` (bash) with live output in the app log. Python 3.10–3.12 and FFmpeg remain separate system prerequisites; PyTorch CUDA wheels, FastAPI and Demucs are downloaded by the installer.
+- **Start Local Server** launches `.venv` Python `main.py` on `http://127.0.0.1:8000` (inside the app's copy of the server, with its own `Music/` and `data/`), waits for `/api/health`, and fills the server URL automatically.
+- **Stop Server**, **Open Server Folder** and the **Local server log** are in the same panel. The desktop app sets `PRS_HOST=127.0.0.1`, so phone access over Tailscale/Cloudflare needs the manual scripts below (which still bind `0.0.0.0`) or setting `PRS_HOST=0.0.0.0`.
+- The desktop workspace is under Electron user data, not the installed program folder. Removing the app's user-data folder deletes the local `.venv` and cached stems.
+
 ## Connect from the iPhone
 
 Because the PWA is served over HTTPS, Safari refuses to fetch a plain `http://192.168.x.x:8000` server (mixed content). Choose one of these:
