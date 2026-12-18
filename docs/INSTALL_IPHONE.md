@@ -4,10 +4,10 @@ Pocket Remix Studio is a zero-build static PWA. Its everyday use needs **no Appl
 
 ## Direct links
 
-- **Public HTTPS link:** <https://pocket-remix-studio-fv01.freemilk.app>
-  - If this address shows FreeMilk's “Nothing is published here” page, open **Project Details → Publish** once in FreeMilk (free). The project is private, so a public site must be published before it can be opened outside your FreeMilk session. After that, this link is an ordinary public HTTPS link and works in Safari without opening FreeMilk.
-- **FreeMilk private preview:** <https://pocket-remix-studio-fv01--preview.freemilk.app>
-  - This is the preview link used by FreeMilk's in-app browser. At the time of this verification an anonymous request showed “Nothing is published” because the preview is private to your FreeMilk account. Open it from FreeMilk and hand it to Safari, or tap **Publish** as above for the public link.
+- **Working direct PWA link (verified):** <https://pocket-remix-studio-fv01--preview.freemilk.app/>
+  - Opened in this chat's browser it redirected to `/index.html` (HTTP 200) and showed the Pocket Remix Studio app with no sign-in and no FreeMilk branding inside the app. The head served `manifest.webmanifest` (`application/manifest+json`, standalone, 192/512/180 icons that all return HTTP 200 `image/png`) and `sw.js` (HTTP 200, `text/javascript`, cache `pocket-remix-v11` precaching the full app shell). An anonymous `web_fetch` outside a browser session returned FreeMilk's “Nothing is published” page, so if Safari ever shows that, use **Publish** as below.
+- **Public PWA link after one free Publish:** <https://pocket-remix-studio-fv01.freemilk.app/>
+  - This address is currently FreeMilk's “There's no site here. Nothing is published at …” HTTP 404 page (it has no manifest, icons or service worker yet). Open **Project Details → Publish** once in FreeMilk (free) to publish the static site there. After that it is a normal public HTTPS link that works in Safari without opening FreeMilk.
 - **Hosting completely outside FreeMilk (optional):** the repository is a ready-to-serve static site with no build step. Upload/copy the repository files (`index.html`, `css/`, `js/`, `icons/`, `manifest.webmanifest`, `sw.js`) to any HTTPS static host (for example Cloudflare Pages, Netlify or any web host; GitHub Pages needs a paid plan while this repository stays private). Then use that host's URL in the steps below. This removes any FreeMilk hosting dependency.
 
 ## Install on the iPhone 11 (free)
@@ -26,7 +26,7 @@ No payment is required for any of this. The optional Demucs server (neural stems
 
 - **`tests/node/pwa.test.mjs`:** checks the manifest (`Pocket Remix Studio` / `Pocket Remix`, standalone display, relative start URL and scope, theme/background colours), verifies the 180×180 Apple touch icon and 192×512 icons are real PNGs of the declared sizes, verifies every `APP_SHELL` entry exists, and walks the ES-module import graph from `js/app.js` to confirm every imported module is cached. It also checks the service worker's install, cache-addAll, skipWaiting, cache cleanup, clients.claim, fetch and navigation-fallback handlers.
 - **Chromium E2E step 7/7:** registers the real service worker on a local HTTPS-equivalent `127.0.0.1` origin, confirms the active worker controls the page and that its cache contains the page, manifest, CSS, JS modules, worklets and icons. It then sets the browser offline, reloads from the service-worker cache, confirms the offline page boots and **launches the 19.2 s / 100 BPM demo with no network**.
-- **Not verified here:** installing from Safari's Share menu, a Home Screen launch and iOS filesystem/IndexedDB persistence on a physical iPhone 11 still need the on-device check above. The Chromium E2E uses a local static server on `127.0.0.1`, not the FreeMilk HTTPS host.
+- **Not verified here:** installing from Safari's Share menu, a Home Screen launch and iOS filesystem/IndexedDB persistence on a physical iPhone 11 still need the on-device check above. The Chromium E2E uses a local static server on `127.0.0.1`, not the FreeMilk HTTPS host. The shared-browser inspection verified the preview host's page, manifest, icons and served service worker, but it rendered in static background mode with `navigator.serviceWorker` unavailable; actual service-worker installation and offline reload are verified in the Chromium E2E, not yet in iPhone Safari.
 
 ## FreeMilk native iOS Builds — costs and signing limits
 

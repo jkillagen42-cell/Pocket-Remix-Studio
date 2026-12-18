@@ -6,12 +6,12 @@ No paid APIs, accounts, subscriptions or mandatory cloud processing. The demo so
 
 ## Install free on iPhone 11
 
-**Direct public link (after one free Publish tap):** <https://pocket-remix-studio-fv01.freemilk.app>  
-**FreeMilk private preview:** <https://pocket-remix-studio-fv01--preview.freemilk.app>
+**Working direct link (verified in FreeMilk's browser):** <https://pocket-remix-studio-fv01--preview.freemilk.app/>  
+**Public link after one free Publish tap:** <https://pocket-remix-studio-fv01.freemilk.app>
 
-The project is private, so tap **Project Details → Publish** once in FreeMilk to make the public link live; before that, open the preview from FreeMilk or hand it to Safari. No Apple Developer account, Mac, subscription, paid API or cloud processing is needed for the PWA.
+The preview link currently serves the app, its standalone manifest and icons, and the `pocket-remix-v11` service worker with no sign-in or FreeMilk branding inside the app. The public link still shows FreeMilk's “Nothing is published” page until you tap **Project Details → Publish** once (free). No Apple Developer account, Mac, subscription, paid API or cloud processing is needed for the PWA.
 
-1. Open the public HTTPS link in **Safari** on the iPhone 11 (if it shows “Nothing is published”, tap Publish once as above). You can host the repository's static files on any HTTPS host instead if you want independence from FreeMilk hosting; there is no build step.
+1. Open the working preview link (or the public link after Publish) in **Safari** on the iPhone 11. If you want hosting independence from FreeMilk too, serve the repository's static files from any HTTPS host; there is no build step.
 2. Tap **Share → Add to Home Screen → Add**.
 3. Launch **Pocket Remix** from the Home Screen. Tap **Launch Studio** once; iOS requires this gesture to unlock Web Audio.
 4. The synthesized demo **Neon Nights (100 BPM)** loads automatically. Press **Play**, or import your own audio from **Music**.
