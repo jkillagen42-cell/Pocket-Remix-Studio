@@ -588,17 +588,27 @@ function createWindow() {
       if (/^https?:\/\//i.test(url)) shell.openExternal(url).catch(() => {});
     }
   });
-  mainWindow.loadURL(`${APP_SCHEME}://${APP_HOST}/index.html`).catch((err) => {
-    console.error('Could not load the Pocket Remix Studio UI', err);
-  });
   if (process.env.PRS_SMOKE === '1') {
+    const smokeTimer = setTimeout(() => {
+      console.error('[smoke] timed out waiting for the window to finish loading');
+      app.exit(1);
+    }, 60000);
     mainWindow.webContents.once('did-finish-load', () => {
+      clearTimeout(smokeTimer);
       runSmokeTest().catch((err) => {
         console.error('[smoke] crashed', err);
         app.exit(1);
       });
     });
+    mainWindow.webContents.once('did-fail-load', (_event, code, description, failedUrl) => {
+      clearTimeout(smokeTimer);
+      console.error(`[smoke] did-fail-load ${code} ${description} ${failedUrl}`);
+      app.exit(1);
+    });
   }
+  mainWindow.loadURL(`${APP_SCHEME}://${APP_HOST}/index.html`).catch((err) => {
+    console.error('Could not load the Pocket Remix Studio UI', err);
+  });
 }
 
 /* ------------------------------------------------------------------ */
