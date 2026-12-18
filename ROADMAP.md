@@ -10,7 +10,7 @@ This roadmap covers work that builds naturally on the shipped app. Bugs, failed 
 - Secure local app protocol, Web MIDI session permissions, background audio and one-click local neural server install/start/stop with live log.
 - Nektar Impact LX25+ profiles, Preset 1/4/5 auto-detection, 29-control visual mapping editor, MIDI Learn, four profiles, Program Change switching, channel filter, input monitor, stuck-note guard/panic, virtual LX25+ surface and chromatic sampler.
 - Redo history, grouped continuous MIDI undo, portable `.prs.json` project export/import (audio not embedded).
-- Node unit tests, headless Chromium E2E, Python server API tests, CI build workflows and tag-triggered GitHub Releases.
+- Node unit tests, headless Chromium E2E, Python server API tests, CI build workflows and versioned GitHub Releases.
 
 ## Next — hardware validation and polish
 

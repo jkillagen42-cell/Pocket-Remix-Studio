@@ -15,7 +15,7 @@ Last verified build: **v2.0.0 desktop/MIDI expansion** — GitHub Actions CI pas
 | Redo history and grouped continuous MIDI undo | Complete; automated tests | Undo/Redo buttons, Ctrl/Cmd+Z / Shift+Z / Y, redo cleared on new change, ~450 ms gesture grouping. |
 | Portable `.prs.json` project files | Complete; automated round-trip | Exports remix/session/preferences/MIDI config; import applies MIDI/prefs immediately and mixer/cues/loop/pads when the matching track is loaded (demo can reload). Audio is not embedded. E2E covers project object export/import and reload persistence; actual download/file-picker and different-track pending flow remain manual checks. |
 | Desktop one-click local server manager | Complete; needs hands-on first run | Copies bundled server scripts to user-data, streams install log, installs PyTorch/Demucs, starts/stops on 127.0.0.1:8000, waits for health, fills URL. Python + FFmpeg remain prerequisites. |
-| Automated tests/CI/releases | Complete; see TESTING.md | Node unit tests, Chromium E2E, Python API tests, CI build matrix and tag-triggered GitHub Release workflow. Desktop build/log results are recorded in the latest CI run. |
+| Automated tests/CI/releases | Complete; see TESTING.md | Node unit tests, Chromium E2E, Python API tests, CI build matrix and versioned GitHub Release workflow (auto-publishes on main for the package version or on `v*` tags). Build/log results are recorded in the latest Actions runs and Release page. |
 | Original v1.0 PWA scope | Preserved | All v1.0 features and caveats below still apply. Six-tab UI, MIDI view, project files and new modules added; service worker bumped to `pocket-remix-v3`. |
 
 ## v1.0 progress snapshot (still true for the PWA)
@@ -109,7 +109,7 @@ The browser-run test page is at [tests/index.html](../tests/index.html) (open it
 | `tests/node/midi-profiles.test.mjs` | Node unit tests: presets, routing, profiles, Learn, keyboard zone, sources, StuckNoteGuard. |
 | `tests/e2e/run-e2e.mjs` | Headless Chromium E2E: DSP page, app launch/demo, MIDI simulation, undo/redo, virtual surface DOM, mapping editor persistence, Learn, sampler, panic. |
 | `tests/server/test_server.py` | Python API tests without PyTorch/Demucs. |
-| `.github/workflows/ci.yml`, `release.yml` | CI tests/builds and tag-triggered release assets. |
+| `.github/workflows/ci.yml`, `release.yml` | CI tests/builds; release workflow repeats tests, builds installers, and creates/updates the versioned GitHub Release. |
 | `docs/RESEARCH.md` | Research findings, sources, architecture decisions and benchmark notes. |
 | `docs/MIDI_GUIDE.md`, `docs/HARDWARE_COMPATIBILITY.md`, `docs/RELEASE_NOTES.md` | MIDI mapping/setup guide, compatibility/verification report and v2.0.0 release notes. |
 | `ROADMAP.md` | Future milestones and platform boundaries. |

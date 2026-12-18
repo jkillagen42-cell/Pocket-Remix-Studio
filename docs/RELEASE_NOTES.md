@@ -34,7 +34,7 @@ This release keeps the iPhone PWA and adds a cross-platform desktop workstation,
 - Node unit tests for profiles, preset detection, pad/knob/fader/transport routing, Learn overrides/conflicts, keyboard zone, source display and StuckNoteGuard (`npm run test:midi`).
 - Headless Chromium end-to-end suite (`npm run test:e2e`): runs the existing 5 browser DSP tests, launches the app, loads the 19.2 s demo, simulates pads/knobs/keyboard via the MIDI engine, verifies undo/redo buttons, Program Change profile switching, panic, sampler voices, the virtual-surface DOM, mapping editor persistence and Learn.
 - Python API tests for the server (health, audio-only library listing, streaming, path-traversal protection, CORS, missing-Demucs error paths) without requiring PyTorch/Demucs.
-- GitHub Actions **CI** builds Linux AppImage/deb and Windows NSIS/portable artifacts after tests pass; **Release** workflow (tag `v*` or manual) publishes artifacts to GitHub Releases with notes.
+- GitHub Actions **CI** runs unit/E2E/server tests and builds Linux AppImage/deb and Windows NSIS/portable artifacts. The **Release** workflow runs on main pushes, tags `v*` or manually, repeats the test/build matrix, and creates or updates the versioned GitHub Release (tag from the explicit tag ref or `v<package.json version>`).
 
 ## Downloads (from this release’s GitHub Release page)
 

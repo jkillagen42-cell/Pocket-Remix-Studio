@@ -171,7 +171,7 @@ tests/node/midi-profiles.test.mjs  Node unit tests for MIDI routing/profiles/Lea
 tests/e2e/run-e2e.mjs        headless Chromium E2E for DSP + desktop/MIDI flows
 tests/server/test_server.py  Python API tests for the optional local server
 .github/workflows/ci.yml     CI: unit tests, E2E, server tests, Linux/Windows builds
-.github/workflows/release.yml  tag-triggered builds + GitHub Release assets
+.github/workflows/release.yml  test + desktop builds and versioned GitHub Release assets
 package.json                 Electron/electron-builder/Playwright pins and build config
 ```
 
