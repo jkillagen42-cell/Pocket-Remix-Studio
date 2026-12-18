@@ -64,7 +64,7 @@ def test_tone_block_is_stereo_16bit_pcm_and_deterministic():
     assert block == live.tone_block(0, 480, 48000)
     left0, right0 = struct.unpack_from("<hh", block, 0)
     assert left0 == 0 and right0 == 0
-    assert max(abs(v) for v in struct.unpack("<480h", block)) <= 32767
+    assert max(abs(v) for v in struct.unpack(f"<{480 * 2}h", block)) <= 32767
     assert live.tone_block(480, 480, 48000) != block
 
 
