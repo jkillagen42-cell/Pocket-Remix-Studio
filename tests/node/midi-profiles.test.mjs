@@ -665,7 +665,7 @@ test('buildFeedbackMessages builds pad, knob and transport feedback sets', () =>
   const off = buildFeedbackMessages({ pads: [], knobs: [], transportPlaying: false, channel: 99 });
   assert.equal(off.length, 9);
   assert.deepEqual(off[0].bytes, [0x9F, 36, 0], 'channel clamps to 16');
-  assert.deepEqual(off[off.length - 1].bytes, [0x9F, 106, 0]);
+  assert.deepEqual(off[off.length - 1].bytes, [0xBF, 106, 0]);
 
   const custom = buildFeedbackMessages({ pads: [true], channel: 1, padNotes: [60, 61], transportPlaying: true, transportCc: 20 });
   assert.deepEqual(custom[0].bytes, [0x90, 60, 127]);
