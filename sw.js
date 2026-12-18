@@ -1,5 +1,7 @@
 /* Pocket Remix Studio service worker: app-shell cache for offline use. */
-const CACHE = 'pocket-remix-v10';
+const CACHE = 'pocket-remix-v11';
+const OFFLINE_URL = new URL('./index.html', self.location.href).href;
+const SCOPE_URL = new URL('./', self.location.href).href;
 const APP_SHELL = [
   './',
   './index.html',
@@ -55,10 +57,10 @@ self.addEventListener('fetch', (event) => {
       fetch(request)
         .then((response) => {
           const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put('./index.html', copy)).catch(() => {});
+          caches.open(CACHE).then((cache) => cache.put(OFFLINE_URL, copy)).catch(() => {});
           return response;
         })
-        .catch(() => caches.match('./index.html').then((r) => r || caches.match('./')))
+        .catch(() => caches.match(OFFLINE_URL).then((r) => r || caches.match(SCOPE_URL)))
     );
     return;
   }

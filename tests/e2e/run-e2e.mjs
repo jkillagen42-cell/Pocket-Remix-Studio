@@ -88,7 +88,7 @@ try {
     if (msg.type() === 'error') console.log('[browser console error]', msg.text());
   });
 
-  console.log('1/6 Browser DSP tests…');
+  console.log('1/7 Browser DSP tests…');
   await page.goto(`${baseUrl}/tests/index.html`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => {
     const el = document.getElementById('summary');
@@ -104,7 +104,7 @@ try {
   }
   console.log(`   PASS — ${testSummary.text}`);
 
-  console.log('2/6 Launch studio + MIDI simulation + undo/redo…');
+  console.log('2/7 Launch studio + MIDI simulation + undo/redo…');
   pageErrors.length = 0;
   await page.goto(`${baseUrl}/index.html`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => Boolean(window.pocketRemixStudio?.midi), null, { timeout: 30000 });
@@ -194,7 +194,7 @@ try {
   check(profileResult.beforePanic >= 1, 'No sampler voice before panic');
   check(profileResult.afterPanic === 0, 'Panic did not release sampler voices');
 
-  console.log('3/6 MIDI view DOM + rendering…');
+  console.log('3/7 MIDI view DOM + rendering…');
   await page.click('.tab-btn[data-view="midi"]');
   await page.waitForSelector('#view-midi.active');
   const midiDom = await page.evaluate(() => ({
@@ -746,7 +746,7 @@ try {
   }
   console.log('   PASS — launch, demo, MIDI routing, undo/redo, virtual surface, mapping editor, Learn, sampler, panic, project round-trip, multi-song scenes and reload persistence.');
 
-  console.log('4/6 Mock Web MIDI input: LX25+ detection, note events, disconnect panic, reconnect, CC 120…');
+  console.log('4/7 Mock Web MIDI input: LX25+ detection, note events, disconnect panic, reconnect, CC 120…');
   const midiContext = await browser.newContext({
     viewport: { width: 1440, height: 960 },
     serviceWorkers: 'block'
@@ -1080,7 +1080,7 @@ try {
   await midiContext.close();
   console.log('   PASS — mock Impact LX25+ detection, hardware-path pad/note routing, disconnect panic, reconnect, CC 120, soft takeover on knob/fader and all relative encoder modes.');
 
-  console.log('5/6 Native iOS shell bridge: Core MIDI fallback, Now Playing, remote commands, Share sheet, Files exports…');
+  console.log('5/7 Native iOS shell bridge: Core MIDI fallback, Now Playing, remote commands, Share sheet, Files exports…');
   const iosContext = await browser.newContext({
     viewport: { width: 390, height: 844 },
     serviceWorkers: 'block'
@@ -1322,7 +1322,7 @@ try {
       const ascii = (start, len) => Array.from(bytes.slice(start, start + len))
         .map((b) => String.fromCharCode(b)).join('');
       riff = ascii(0, 4);
-      wave = ascii(8, 12);
+      wave = ascii(8, 4);
       approxBytes = Math.floor(((payload.data || '').length * 3) / 4);
     } catch (_) { /* ignore */ }
     return {
@@ -1347,7 +1347,7 @@ try {
   await iosContext.close();
   console.log('   PASS — native iOS shell bridge: Core MIDI fallback input/output, Now Playing metadata, remote transport commands, Share sheet for project/WAV and Files export filename hints.');
 
-  console.log('6/6 Stem cache management: sizes, hash linking, reference warnings, row Delete and Clear all…');
+  console.log('6/7 Stem cache management: sizes, hash linking, reference warnings, row Delete and Clear all…');
   const cacheContext = await browser.newContext({
     viewport: { width: 1440, height: 960 },
     serviceWorkers: 'block'
@@ -1808,6 +1808,123 @@ try {
   }
   await cacheContext.close();
   console.log('   PASS — cache sizes, full/prefix hash merging, reference warnings, row Delete (offline + server) and Clear all keep session/project hash links.');
+
+  console.log('7/7 Installable PWA + offline launch: manifest, service worker cache, offline reload and demo…');
+  const pwaContext = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    serviceWorkers: 'allow'
+  });
+  const pwaPage = await pwaContext.newPage();
+  const pwaErrors = [];
+  pwaPage.on('pageerror', (err) => pwaErrors.push(String(err)));
+  await pwaPage.goto(`${baseUrl}/index.html`, { waitUntil: 'domcontentloaded' });
+  await pwaPage.waitForFunction(() => Boolean(window.pocketRemixStudio?.midi), null, { timeout: 30000 });
+  const pwaInfo = await pwaPage.evaluate(async () => {
+    const manifestLink = document.querySelector('link[rel="manifest"]');
+    const appleIcon = document.querySelector('link[rel="apple-touch-icon"]');
+    let manifest = null;
+    let manifestOk = false;
+    if (manifestLink) {
+      try {
+        const res = await fetch(manifestLink.href);
+        manifestOk = res.ok;
+        manifest = await res.json();
+      } catch (_) { manifest = null; }
+    }
+    if (!('serviceWorker' in navigator)) return { manifest, manifestOk, swSupported: false };
+    let reg;
+    try {
+      reg = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Service worker did not become ready.')), 15000))
+      ]);
+    } catch (err) {
+      return { manifest, manifestOk, swSupported: true, error: String(err?.message || err) };
+    }
+    if (!navigator.serviceWorker.controller) {
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, 6000);
+        navigator.serviceWorker.addEventListener('controllerchange', () => { clearTimeout(timer); resolve(); }, { once: true });
+      });
+    }
+    const cacheNames = await caches.keys();
+    const cacheName = cacheNames.find((key) => /^pocket-remix-v\d+$/.test(key)) || '';
+    let paths = [];
+    if (cacheName) {
+      const cache = await caches.open(cacheName);
+      paths = (await cache.keys()).map((req) => new URL(req.url).pathname);
+    }
+    return {
+      manifest, manifestOk,
+      manifestHref: manifestLink?.href || '',
+      appleIcon: appleIcon?.href || '',
+      appleCapable: document.querySelector('meta[name="apple-mobile-web-app-capable"]')?.getAttribute('content') || '',
+      swSupported: true,
+      scope: reg.scope,
+      script: reg.active?.scriptURL || '',
+      state: reg.active?.state || '',
+      controller: Boolean(navigator.serviceWorker.controller),
+      cacheName, cacheNames, paths
+    };
+  });
+  const pwaRequiredPaths = [
+    '/', '/index.html', '/manifest.webmanifest', '/css/app.css', '/js/app.js',
+    '/js/audio-engine.js', '/js/effects-rack.js', '/js/pitch-shifter-worklet.js',
+    '/js/bitcrusher-worklet.js', '/js/ios-bridge.js', '/js/cache-utils.js',
+    '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png'
+  ];
+  check(pwaInfo.manifestOk && pwaInfo.manifest?.display === 'standalone' &&
+    pwaInfo.manifest?.short_name === 'Pocket Remix' && pwaInfo.manifest?.start_url === './index.html' &&
+    (pwaInfo.manifest?.icons || []).some((icon) => icon.sizes === '192x192') &&
+    (pwaInfo.manifest?.icons || []).some((icon) => icon.sizes === '512x512') &&
+    /manifest\.webmanifest$/.test(pwaInfo.manifestHref) && /apple-touch-icon\.png$/.test(pwaInfo.appleIcon) &&
+    pwaInfo.appleCapable === 'yes',
+    `PWA manifest/install metadata is wrong: ${JSON.stringify({ manifest: pwaInfo.manifest, href: pwaInfo.manifestHref, apple: pwaInfo.appleIcon, capable: pwaInfo.appleCapable })}`);
+  check(!pwaInfo.error && pwaInfo.swSupported && pwaInfo.controller && pwaInfo.state === 'activated' &&
+    pwaInfo.script === `${baseUrl}/sw.js` && pwaInfo.scope === `${baseUrl}/` &&
+    /^pocket-remix-v\d+$/.test(pwaInfo.cacheName || '') &&
+    pwaRequiredPaths.every((pathname) => pwaInfo.paths.includes(pathname)),
+    `Service worker cache is incomplete: ${JSON.stringify({ error: pwaInfo.error, state: pwaInfo.state, script: pwaInfo.script, controller: pwaInfo.controller, cacheName: pwaInfo.cacheName, paths: pwaInfo.paths })}`);
+
+  await pwaContext.setOffline(true);
+  await pwaPage.reload({ waitUntil: 'domcontentloaded' });
+  await pwaPage.waitForFunction(() => Boolean(window.pocketRemixStudio?.midi), null, { timeout: 30000 });
+  const offlineBoot = await pwaPage.evaluate(() => ({
+    online: navigator.onLine,
+    controlled: Boolean(navigator.serviceWorker?.controller),
+    title: document.title,
+    launchButton: document.getElementById('btnLaunch')?.textContent || ''
+  }));
+  check(offlineBoot.online === false && offlineBoot.controlled && offlineBoot.title === 'Pocket Remix Studio' &&
+    offlineBoot.launchButton === 'Launch Studio',
+    `Offline PWA boot failed: ${JSON.stringify(offlineBoot)}`);
+  await pwaPage.click('#btnLaunch');
+  await pwaPage.waitForFunction(() => {
+    const api = window.pocketRemixStudio;
+    return Boolean(api?.state?.launched && api?.engine?.loaded && api?.state?.currentTrack?.origin === 'demo');
+  }, null, { timeout: 90000 });
+  const offlineLaunch = await pwaPage.evaluate(() => {
+    const api = window.pocketRemixStudio;
+    return {
+      launched: api.state.launched,
+      loaded: api.engine.loaded,
+      origin: api.state.currentTrack?.origin || '',
+      title: api.state.currentTrack?.name || '',
+      bpm: api.engine.bpm,
+      duration: api.engine.duration,
+      online: navigator.onLine,
+      controlled: Boolean(navigator.serviceWorker?.controller)
+    };
+  });
+  check(offlineLaunch.launched && offlineLaunch.loaded && offlineLaunch.origin === 'demo' &&
+    /Neon Nights/.test(offlineLaunch.title || '') && offlineLaunch.bpm === 100 &&
+    Math.abs(offlineLaunch.duration - 19.2) < 0.1 && offlineLaunch.online === false && offlineLaunch.controlled,
+    `Offline demo launch failed: ${JSON.stringify(offlineLaunch)}`);
+  if (pwaErrors.length) {
+    throw new Error(`Page errors during PWA/offline checks:\n${pwaErrors.join('\n')}`);
+  }
+  await pwaContext.close();
+  console.log('   PASS — manifest + icons metadata, active service worker app-shell cache, offline reload and demo launch without a network.');
   console.log('All end-to-end checks passed.');
 } finally {
   await browser.close().catch(() => {});
