@@ -68,7 +68,7 @@ test('service worker caches every app module, page, style and icon for offline u
 
   // Walk the ES module graph from app.js and require every imported file to be cached.
   const seen = new Set();
-  const queue = ['./js/app.js'];
+  const queue = ['js/app.js'];
   while (queue.length) {
     const rel = queue.pop();
     if (seen.has(rel)) continue;
