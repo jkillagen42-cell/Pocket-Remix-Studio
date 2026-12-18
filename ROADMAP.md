@@ -1,6 +1,6 @@
 # Pocket Remix Studio — Roadmap
 
-Current release: **v2.3.0 — multi-song projects and scene chains**. The original v1.0 iPhone PWA scope remains implemented. See [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md), [docs/MIDI_GUIDE.md](docs/MIDI_GUIDE.md) and [docs/HARDWARE_COMPATIBILITY.md](docs/HARDWARE_COMPATIBILITY.md).
+Current release: **v2.4.0 — native iOS shell with background audio**. The original v1.0 iPhone PWA scope remains implemented. See [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md), [docs/MIDI_GUIDE.md](docs/MIDI_GUIDE.md) and [docs/HARDWARE_COMPATIBILITY.md](docs/HARDWARE_COMPATIBILITY.md).
 
 This roadmap covers work that builds naturally on the shipped app. Bugs, failed checks and unverified hardware live in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 
@@ -9,6 +9,7 @@ This roadmap covers work that builds naturally on the shipped app. Bugs, failed 
 - **v2.1.0** — per-profile relative/endless encoder modes and soft takeover for absolute knobs/faders.
 - **v2.2.0** — MIDI Out feedback/LED conventions, optional MIDI clock/transport out and panic-safe output cleanup.
 - **v2.3.0** — named multi-song live projects, per-song scene chains, UI + Project MIDI mappings, `.prs.json` v3 with `stemCache` references and backward-compatible v2 import.
+- **v2.4.0** — native SwiftUI/WKWebView iOS shell: AVAudioSession background audio, WKDownload Files exports, Now Playing/Lock Screen controls, interruption handling and native Core MIDI fallback; macOS CI simulator compile.
 
 ## Shipped in v2.0.0
 
@@ -26,15 +27,14 @@ This roadmap covers work that builds naturally on the shipped app. Bugs, failed 
 - **Relative encoder support and soft takeover** for the LX25+ knobs, 14-bit CC pairs, chooseable input channel per profile and MIDI Out feedback/LED control.
 - **ARM64 builds** for Linux (and Windows on ARM) if needed; current build scripts target x64.
 
-## M1 — Native iOS companion shell
+## M1 — Native iOS companion shell (remaining)
 
-Goal: remove browser/PWA limits without changing the stem engine.
+Goal: finish and validate the native shell without changing the stem engine. The v2.4.0 shell already wraps the PWA with AVAudioSession background playback, Files exports, Now Playing/Lock Screen controls, interruption handling and Core MIDI fallback; remaining work is device validation and distribution polish.
 
-- Wrap the existing static PWA in a small SwiftUI/WKWebView app with an `AVAudioSession` configured for playback and background audio.
-- Add a native Share/Export bridge so WAV bounces and live takes can be saved to Files or shared to other audio apps.
-- Add native Core MIDI bridging if Web MIDI in WKWebView is insufficient for the LX25+.
-- Investigate `WKWebView` audio interruption handling and restore the `AudioContext` after calls/Siri.
-- Add an optional iOS Live Activity / Now Playing integration for the active remix session.
+- Validate the v2.4.0 shell on macOS/Xcode, an iPhone Simulator and a physical iPhone 11: lock-screen/background playback, Now Playing/remote commands, Files app exports, interruptions/Siri and Core MIDI with the LX25+ over a USB adapter (see `ios/README.md`).
+- Add an in-app Share sheet for WAV bounces and live takes (in addition to the Files/Exports folder and Files app sharing already provided).
+- Add an optional iOS Live Activity for the active remix session alongside the shipped Now Playing integration.
+- Add a signing/TestFlight/App Store workflow and a 1024 px marketing icon; current target is source-only and reuses the 512 px web icon.
 
 ## M2 — On-device neural stems
 

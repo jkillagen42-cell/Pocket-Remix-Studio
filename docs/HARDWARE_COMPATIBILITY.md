@@ -1,14 +1,14 @@
 # Hardware & Platform Compatibility Report
 
-Scope: **Pocket Remix Studio v2.0.0 desktop expansion, updated for v2.1.0, v2.2.0 and v2.3.0** (relative encoder modes/soft takeover; MIDI Out feedback, LED control and clock/transport sync; multi-song projects with scene chains and Project MIDI actions).
+Scope: **Pocket Remix Studio v2.0.0 desktop expansion, updated for v2.1.0, v2.2.0, v2.3.0 and v2.4.0** (relative encoder modes/soft takeover; MIDI Out feedback, LED control and clock/transport sync; multi-song projects with scene chains and Project MIDI actions; native iOS shell with background audio, Files exports, Now Playing and Core MIDI fallback).
 
-> Verification boundary: this report separates what was checked in automated builds/tests from what still needs hands-on checks on the named PCs and the physical Nektar Impact LX25+. **No physical LX25+ was available**, and the automated environment has no Windows 11 or Zorin desktop, no RTX 3060 Ti/RTX 2070, and no audible-speaker session. Do not read “supported” as “tested on your exact hardware”.
+> Verification boundary: this report separates what was checked in automated builds/tests from what still needs hands-on checks on the named PCs, the physical Nektar Impact LX25+ and a real iPhone. **No physical LX25+ was available**, and the automated environment has no Windows 11 or Zorin desktop, no RTX 3060 Ti/RTX 2070, no audible-speaker session and **no Mac/Xcode or iPhone run of the native iOS shell**. Do not read “supported” as “tested on your exact hardware”.
 
 ## Target machines
 
 | Target | Role | Status in v2.0.0 |
 | --- | --- | --- |
-| iPhone 11 (iOS 18.7 WebKit, 48 kHz) | PWA studio, touch mixing, MIDI out via USB camera adapter where Web MIDI is available | Existing PWA preserved. Initial v1.0 DSP/storage/export checks passed in the iPhone WebKit preview; desktop features and MIDI surface are additive. Physical LX25+ + iPhone (USB adapter/camera connection kit) was **not** tested. Safari Web MIDI availability varies by iOS/Safari version; Chrome/Edge on iOS do not exist, and the in-app preview WebKit may not expose Web MIDI. The desktop app is the guaranteed Web MIDI path. |
+| iPhone 11 (iOS 18.7 WebKit, 48 kHz) | PWA studio, touch mixing, native iOS shell (Xcode source), MIDI via Web MIDI or Core MIDI fallback over USB adapter | Existing PWA preserved. Initial v1.0 DSP/storage/export checks passed in the iPhone WebKit preview; desktop features and MIDI surface are additive. The v2.4.0 native shell (SwiftUI/WKWebView, AVAudioSession background playback, Files exports, Now Playing, Core MIDI fallback) compiles in macOS CI but was **not run on an iPhone here**. Physical LX25+ + iPhone (USB adapter/camera connection kit) was **not** tested. Safari Web MIDI availability varies by iOS/Safari version; the native shell falls back to Core MIDI when Web MIDI is insufficient. The desktop app is the guaranteed Web MIDI path. |
 | Windows 11 x64 — Ryzen 9 5950X, RTX 3060 Ti 8 GB, 32 GB RAM | Primary desktop target | Electron 31.7.7 shell, NSIS installer and portable exe configured. Build is produced by the Windows CI runner (windows-latest x64), **not** on the exact PC. Real-time audio, Voicemeeter routing, Web MIDI permission with the LX25+ and Demucs CUDA speed need a hands-on check on this PC. |
 | Zorin OS / Ubuntu x64 — Ryzen 7 2700, RTX 2070 8 GB, 16 GB RAM | Linux desktop target | Electron 31.7.7 shell, AppImage and `.deb` configured. Build is produced by the Linux CI runner (ubuntu-latest x64), **not** on the exact PC. Audio via PipeWire/PulseAudio/ALSA, Web MIDI with the LX25+ and Demucs CUDA speed need a hands-on check on this PC. |
 
@@ -30,7 +30,7 @@ Scope: **Pocket Remix Studio v2.0.0 desktop expansion, updated for v2.1.0, v2.2.
 | Linux PulseAudio | Same as above; `pavucontrol` is the most direct routing tool. | Not run on Zorin. |
 | Linux ALSA | Works when the desktop/Chromium uses ALSA directly. ALSA alone has no per-app mixing; PipeWire/PulseAudio is recommended for routing. | Not run on Zorin. |
 | WDM-KS / WASAPI exclusive / JACK / ASIO | Not used by the app. No ASIO driver or JACK backend is bundled. | Not implemented. |
-| iOS speaker / wired / Bluetooth / USB audio | Follows the iOS audio route. Bluetooth adds codec latency. | Initial PWA audio paths checked offline; audible Bluetooth timing not measured. |
+| iOS speaker / wired / Bluetooth / USB audio | Follows the iOS audio route. Bluetooth adds codec latency. The native shell uses `AVAudioSession` `.playback` with the `audio` background mode and activates the session while the transport is playing. | Initial PWA audio paths checked offline; audible Bluetooth timing not measured. Native background/lock-screen playback, interruptions and USB-C/Lightning audio routing have not been run on an iPhone here. |
 
 There is **no fake plugin/loopback claim**: the app is a regular audio output app; recording its output into another app requires OS routing (Voicemeeter, PulseAudio monitor sources, PipeWire loopback, OBS application capture, etc.).
 
@@ -44,8 +44,9 @@ There is **no fake plugin/loopback claim**: the app is a regular audio output ap
 | Virtual LX25+ surface | In-app controls use the same simulated MIDI pipeline; pads, knobs, fader, keys, bend, mod, footswitch and transport work without hardware. | Browser E2E covered in CI/headless Chromium (no physical speakers/MIDI). |
 | USB MIDI interfaces / hubs, class-compliant keyboards | Should appear as MIDI inputs; one input selected at a time. | Not physically tested. |
 | Network MIDI (rtpMIDI, Apple Network MIDI, Windows MIDI Services virtual ports) | May appear as Web MIDI inputs if the OS exposes them; single input selection applies. | Not tested. |
+| iOS Core MIDI fallback (USB/Lightning MIDI, network MIDI, class-compliant devices) | Native shell lists Core MIDI sources and destinations and feeds the same `MidiController` when Web MIDI is unavailable, rejected or empty. | Listing, hot-plug refresh, input routing and MIDI Out send are covered by Node tests and mocked-host Chromium E2E; **no physical iPhone/controller Core MIDI test was run**. |
 
-MIDI limitations: no SysEx, MTC, MPE, NRPN, 14-bit CC pairs, MIDI clock input/follow, MIDI Out mirroring of played notes/pads, motorized faders or configurable relative sensitivity. Web MIDI requires a secure context; the desktop app serves the UI over the `prs://` secure scheme and grants MIDI permission in its session handler. Project/scene MIDI actions are button-style mappings; switching songs that need real Offline Library/server audio requires that audio to be present locally or on the configured server, and no physical LX25+ was available to validate the new actions.
+MIDI limitations: no SysEx, MTC, MPE, NRPN, 14-bit CC pairs, MIDI clock input/follow, MIDI Out mirroring of played notes/pads, motorized faders or configurable relative sensitivity. Web MIDI requires a secure context; the desktop app serves the UI over the `prs://` secure scheme and grants MIDI permission in its session handler. In the native iOS shell, Web MIDI inside `WKWebView` depends on WebKit/the local `prs://` scheme; Core MIDI is the native fallback. Project/scene MIDI actions are button-style mappings; switching songs that need real Offline Library/server audio requires that audio to be present locally or on the configured server, and no physical LX25+ was available to validate the new actions or the iOS Core MIDI bridge.
 
 ## Packaging and installation
 
@@ -55,7 +56,8 @@ MIDI limitations: no SysEx, MTC, MPE, NRPN, 14-bit CC pairs, MIDI clock input/fo
 | `Pocket-Remix-Studio-Portable-<version>-x64.exe` | Windows 11 x64 | Single-file portable build; extracts/runs without installation. User data still lives under `%APPDATA%`. Not code-signed. |
 | `Pocket-Remix-Studio-<version>-x86_64.AppImage` | Linux x64 (Zorin/Ubuntu) | `chmod +x` then run. Needs FUSE 2 on some distros or `--appimage-extract-and-run`. |
 | `Pocket-Remix-Studio-<version>-amd64.deb` | Debian/Ubuntu/Zorin x64 | Install with `sudo apt install ./Pocket-Remix-Studio-<version>-amd64.deb` (or `sudo dpkg -i` + `sudo apt -f install`). |
-| Existing PWA | iPhone 11 | Unchanged install path: preview HTTPS URL → Safari → Add to Home Screen. Service worker caches the new MIDI/desktop modules too. |
+| Existing PWA | iPhone 11 | Unchanged install path: preview HTTPS URL → Safari → Add to Home Screen. Service worker caches the new MIDI/desktop/iOS-bridge modules too. |
+| Native iOS shell source (`ios/PocketRemixStudio.xcodeproj`) | iPhone (iOS 16.0+ target family) | Build in Xcode 15+; set an Apple development team for a device. Serves the bundled PWA from `prs://app/index.html`; no duplicated web files. Documents/Exports contains Files-shared takes and exports. **No IPA/TestFlight/App Store package is produced**; AppIcon reuses the 512 px icon. |
 
 The desktop packages include the static studio files, Electron shell and the optional `server/` scripts. They do **not** include Python, FFmpeg, PyTorch, Demucs or model weights. The built-in installer writes the server workspace to the Electron user-data directory and streams its log in the app; no terminal is required after Python 3.10–3.12 is installed.
 
@@ -76,10 +78,14 @@ The desktop packages include the static studio files, Electron shell and the opt
 | One-click server install/start/stop | Code review; scripts reviewed | First-run PyTorch install, start on both PCs, Python/FFmpeg prerequisite errors |
 | Browser E2E: project export/import round-trip, multi-song/scene-chain switching, reload persistence, mock Web MIDI pad/note, disconnect panic, reconnect, CC 120 | `npm run test:e2e` in CI (headless Chromium) | Actual `.prs.json` file picker/download, non-demo song switching (Offline Library/server audio), pending different-track import and physical device hot-plug |
 | iPhone 11 PWA regression | Initial v1.0 checks; E2E tests the same modules in Chromium | Safari regression after new UI (6-tab bar, MIDI view, project files) |
+| Native iOS shell SwiftUI/WKWebView build | `ios-shell-build` on `macos-latest` compiles the target for the iOS Simulator with signing disabled | Run in Xcode/a simulator; set a development team; install on the iPhone 11 |
+| iOS bridge behaviour (background audio hooks, Now Playing payload, remote Play/Pause/seek, Core MIDI fallback, Files filename hint) | Node bridge tests and Chromium E2E with a mocked `window.prsNative`/`window.prsNativeMidi` | Real AVAudioSession background/lock-screen playback, actionable Lock Screen controls, WKDownload saving to Files, native JS dialogs, Core MIDI with hardware, local-network permission |
+| Documented native-shell manual checklist | Written in `ios/README.md` and `docs/TESTING.md` | Complete all steps on a Mac + iPhone 11 + physical LX25+ |
 
 ## Known platform limits (not faked)
 
-- iOS web apps suspend Web Audio in the background/lock screen; desktop Electron keeps audio alive when backgrounded (background throttling disabled).
+- iOS web apps suspend Web Audio in the background/lock screen; desktop Electron keeps audio alive when backgrounded (background throttling disabled). The v2.4.0 native iOS shell uses `AVAudioSession` `.playback` + the `audio` background mode to lift this, but WebKit may still throttle JavaScript timers and the behaviour still needs on-device validation.
+- The native iOS shell is a source target: no Mac/Xcode/iPhone run, code signing, provisioning, IPA/TestFlight or App Store metadata is included here. Its `prs://` page is a custom WebKit origin; Web MIDI/AudioWorklet secure-context behaviour varies and the PWA has fallbacks (Core MIDI covers MIDI).
 - iPhone PWA cannot start a local Python/Demucs server; the desktop app can.
 - DRM streams (Spotify/Apple Music) remain playback-only; no MIDI routing of DRM audio into the remix engine.
 - The app is x64-only in the provided build scripts. ARM builds would need separate targets and were not produced.

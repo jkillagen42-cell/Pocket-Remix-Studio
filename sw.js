@@ -1,11 +1,12 @@
 /* Pocket Remix Studio service worker: app-shell cache for offline use. */
-const CACHE = 'pocket-remix-v6';
+const CACHE = 'pocket-remix-v7';
 const APP_SHELL = [
   './',
   './index.html',
   './css/app.css',
   './manifest.webmanifest',
   './js/app.js',
+  './js/ios-bridge.js',
   './js/audio-engine.js',
   './js/effects-rack.js',
   './js/bitcrusher-worklet.js',

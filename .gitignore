@@ -15,3 +15,10 @@ playwright-report/
 .pytest_cache/
 __pycache__/
 
+# Xcode build output / user data
+build-ios/
+ios/build/
+ios/DerivedData/
+ios/*.xcodeproj/xcuserdata/
+ios/*.xcworkspace/xcuserdata/
+

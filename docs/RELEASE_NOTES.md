@@ -1,3 +1,26 @@
+# Pocket Remix Studio v2.4.0 — Release Notes
+
+This release adds a native iOS shell around the existing PWA: a SwiftUI/WKWebView app with AVAudioSession background playback, Files exports for takes/exports, Now Playing and lock-screen controls, and a native Core MIDI fallback when Web MIDI is insufficient.
+
+## What’s new
+
+- **SwiftUI + WKWebView iOS shell** in `ios/PocketRemixStudio.xcodeproj` (deployment target iOS 16.0, iPhone family). It serves the bundled PWA from a local `prs://app/index.html` scheme using the repository’s existing `index.html`, `css/`, `js/`, `icons/`, `manifest.webmanifest` and `sw.js` as Xcode resource references, so there is no second copy of the web app to maintain.
+- **Background audio**: `AVAudioSession` uses the `.playback` category, the target declares the `audio` background mode, and the shell activates the session while the transport is playing and deactivates it on pause/stop. Interruptions pause the web engine and resume it when iOS returns `shouldResume`; media-services resets reconfigure the session.
+- **Files sharing for takes/exports**: WKWebView downloads are handled with `WKDownload` and saved under **Files → On My iPhone → Pocket Remix → Exports**. `UIFileSharingEnabled` and `LSSupportsOpeningDocumentsInPlace` expose the folder in the Files app, and the web app sends its intended filename before each download so WAV takes, WAV exports, `.prs.json` projects and MIDI config JSON keep their names instead of generic blob names.
+- **Now Playing integration**: the Lock Screen and Control Centre receive the loaded track title, original/neural/import source line, duration, elapsed time, playback rate (following the app’s tempo control) and play/pause state. Remote commands for Play, Pause, Toggle, Stop and scrubbing/seek control the same Web Audio engine, and the JS side re-syncs metadata on transport, track, tempo, seek and visibility changes.
+- **Native Core MIDI fallback**: the shell exposes Core MIDI sources and destinations through a Web-MIDI-like shim (`js/ios-bridge.js` + `CoreMidiBridge.swift`). `MidiController` still tries Web MIDI first; when Web MIDI is missing, rejects, or lists no ports while Core MIDI sees hardware, it uses Core MIDI automatically with the same profiles, Learn, virtual surface, MIDI Out feedback, LED state, clock and panic paths. Incoming Core MIDI packets are split into individual messages with running-status and SysEx handling; outgoing feedback/clock bytes go to the selected Core MIDI destination.
+- **Shell-aware UI and bridge**: `js/ios-bridge.js` is an optional bridge like `js/desktop-bridge.js`; browser/PWA builds degrade cleanly. The Desktop & audio panel shows the iOS shell status instead of “Browser mode”, MIDI status mentions native Core MIDI when it is active, and JavaScript alert/confirm/prompt dialogs are presented natively (so session/scene names and confirmations work inside WKWebView).
+
+## Verification and limits
+
+- **New tests**: Node tests cover the bridge no-op path, MIDI packet splitting (running status, split packets, two-byte messages, real-time/SysEx) and the native Core MIDI shim backing `MidiController` (port listing, hot-plug state changes, incoming pad 1 routing and outgoing LED feedback). Chromium E2E adds a mocked native-shell page covering Core MIDI fallback input/output, Now Playing metadata, remote play/seek/pause commands and the Files export filename hint. CI adds a `macos-latest` job that compiles the SwiftUI/WKWebView target for the iOS Simulator with signing disabled.
+- **Not yet run on real iOS hardware here**: the shell was **not launched in Xcode, a simulator or on a physical iPhone in this environment**, and no physical Nektar Impact LX25+ was available. Background/lock-screen playback, Now Playing/Lock Screen controls, real Files saving, Core MIDI with the LX25+ over a USB adapter, interruption/resume and local-network server access are compile- and bridge-tested only and still need the manual device checklist in `ios/README.md`.
+- **WebKit limits remain**: background audio is provided by AVAudioSession + the `audio` background mode, but WebKit may still throttle JavaScript timers when backgrounded (affecting JS-scheduled loops or MIDI clock output). Web MIDI/AudioWorklet/secure-context APIs depend on how WebKit treats the local `prs://` scheme; the PWA falls back for AudioWorklet/Web Crypto, and Core MIDI covers MIDI when Web MIDI is unavailable.
+- **No IPA/TestFlight/App Store packaging**: the deliverable is an Xcode source target; signing team, provisioning and distribution metadata are required from the user’s Apple account. The AppIcon currently reuses the existing 512 px `icons/icon-512.png` asset; supply a 1024 px marketing icon before App Store submission.
+- All v2.3.0/v2.2.0/v2.1.0/v2.0.0 limits remain (desktop binaries unsigned and not run on target PCs, MIDI LED/clock conventions unverified on hardware, Demucs/Spotify not hands-on verified).
+
+---
+
 # Pocket Remix Studio v2.3.0 — Release Notes
 
 This release adds multi-song live projects with ordered per-song scene chains, switchable from the Sessions UI and from new MIDI mappings, while keeping the portable `.prs.json` format and stem-cache references.

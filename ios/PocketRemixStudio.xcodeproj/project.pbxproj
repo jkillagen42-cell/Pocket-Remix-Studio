@@ -1,0 +1,312 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A10000000000000000000201 /* PocketRemixStudioApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000101 /* PocketRemixStudioApp.swift */; };
+		A10000000000000000000202 /* WebAppHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000102 /* WebAppHost.swift */; };
+		A10000000000000000000203 /* WebSchemeHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000103 /* WebSchemeHandler.swift */; };
+		A10000000000000000000204 /* NativeBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000104 /* NativeBridge.swift */; };
+		A10000000000000000000205 /* CoreMidiBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000105 /* CoreMidiBridge.swift */; };
+		A10000000000000000000206 /* AudioSessionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000106 /* AudioSessionController.swift */; };
+		A10000000000000000000207 /* NowPlayingController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000107 /* NowPlayingController.swift */; };
+		A10000000000000000000209 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000109 /* Assets.xcassets */; };
+		A10000000000000000000210 /* PRSNativeBridge.js in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000110 /* PRSNativeBridge.js */; };
+		A10000000000000000000211 /* index.html in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000111 /* index.html */; };
+		A10000000000000000000212 /* manifest.webmanifest in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000112 /* manifest.webmanifest */; };
+		A10000000000000000000213 /* sw.js in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000113 /* sw.js */; };
+		A10000000000000000000214 /* css in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000114 /* css */; };
+		A10000000000000000000215 /* js in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000115 /* js */; };
+		A10000000000000000000216 /* icons in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000116 /* icons */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		A10000000000000000000011 /* PocketRemixStudio.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PocketRemixStudio.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000101 /* PocketRemixStudioApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketRemixStudioApp.swift; sourceTree = "<group>"; };
+		A10000000000000000000102 /* WebAppHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebAppHost.swift; sourceTree = "<group>"; };
+		A10000000000000000000103 /* WebSchemeHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebSchemeHandler.swift; sourceTree = "<group>"; };
+		A10000000000000000000104 /* NativeBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeBridge.swift; sourceTree = "<group>"; };
+		A10000000000000000000105 /* CoreMidiBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreMidiBridge.swift; sourceTree = "<group>"; };
+		A10000000000000000000106 /* AudioSessionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioSessionController.swift; sourceTree = "<group>"; };
+		A10000000000000000000107 /* NowPlayingController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingController.swift; sourceTree = "<group>"; };
+		A10000000000000000000108 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A10000000000000000000109 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A10000000000000000000110 /* PRSNativeBridge.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = PRSNativeBridge.js; sourceTree = "<group>"; };
+		A10000000000000000000111 /* index.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = index.html; sourceTree = "<group>"; };
+		A10000000000000000000112 /* manifest.webmanifest */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = manifest.webmanifest; sourceTree = "<group>"; };
+		A10000000000000000000113 /* sw.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = sw.js; sourceTree = "<group>"; };
+		A10000000000000000000114 /* css */ = {isa = PBXFileReference; lastKnownFileType = folder; path = css; sourceTree = "<group>"; };
+		A10000000000000000000115 /* js */ = {isa = PBXFileReference; lastKnownFileType = folder; path = js; sourceTree = "<group>"; };
+		A10000000000000000000116 /* icons */ = {isa = PBXFileReference; lastKnownFileType = folder; path = icons; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A10000000000000000000013 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		A10000000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000003 /* PocketRemixStudio */,
+				A10000000000000000000005 /* Web */,
+				A10000000000000000000004 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A10000000000000000000003 /* PocketRemixStudio */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000101 /* PocketRemixStudioApp.swift */,
+				A10000000000000000000102 /* WebAppHost.swift */,
+				A10000000000000000000103 /* WebSchemeHandler.swift */,
+				A10000000000000000000104 /* NativeBridge.swift */,
+				A10000000000000000000105 /* CoreMidiBridge.swift */,
+				A10000000000000000000106 /* AudioSessionController.swift */,
+				A10000000000000000000107 /* NowPlayingController.swift */,
+				A10000000000000000000006 /* Resources */,
+				A10000000000000000000109 /* Assets.xcassets */,
+				A10000000000000000000108 /* Info.plist */,
+			);
+			path = PocketRemixStudio;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000004 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000011 /* PocketRemixStudio.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000005 /* Web */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000111 /* index.html */,
+				A10000000000000000000112 /* manifest.webmanifest */,
+				A10000000000000000000113 /* sw.js */,
+				A10000000000000000000114 /* css */,
+				A10000000000000000000115 /* js */,
+				A10000000000000000000116 /* icons */,
+			);
+			name = Web;
+			path = "..";
+			sourceTree = SOURCE_ROOT;
+		};
+		A10000000000000000000006 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000110 /* PRSNativeBridge.js */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A10000000000000000000010 /* PocketRemixStudio */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A10000000000000000000021 /* Build configuration list for PBXNativeTarget "PocketRemixStudio" */;
+			buildPhases = (
+				A10000000000000000000012 /* Sources */,
+				A10000000000000000000013 /* Frameworks */,
+				A10000000000000000000014 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PocketRemixStudio;
+			productName = PocketRemixStudio;
+			productReference = A10000000000000000000011 /* PocketRemixStudio.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A10000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1500;
+				LastUpgradeCheck = 1500;
+				TargetAttributes = {
+					A10000000000000000000010 = {
+						CreatedOnToolsVersion = 15.0;
+					};
+				};
+			};
+			buildConfigurationList = A10000000000000000000020 /* Build configuration list for PBXProject "PocketRemixStudio" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = A10000000000000000000002;
+			productRefGroup = A10000000000000000000004 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A10000000000000000000010 /* PocketRemixStudio */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A10000000000000000000014 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000209 /* Assets.xcassets in Resources */,
+				A10000000000000000000210 /* PRSNativeBridge.js in Resources */,
+				A10000000000000000000211 /* index.html in Resources */,
+				A10000000000000000000212 /* manifest.webmanifest in Resources */,
+				A10000000000000000000213 /* sw.js in Resources */,
+				A10000000000000000000214 /* css in Resources */,
+				A10000000000000000000215 /* js in Resources */,
+				A10000000000000000000216 /* icons in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A10000000000000000000012 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000201 /* PocketRemixStudioApp.swift in Sources */,
+				A10000000000000000000202 /* WebAppHost.swift in Sources */,
+				A10000000000000000000203 /* WebSchemeHandler.swift in Sources */,
+				A10000000000000000000204 /* NativeBridge.swift in Sources */,
+				A10000000000000000000205 /* CoreMidiBridge.swift in Sources */,
+				A10000000000000000000206 /* AudioSessionController.swift in Sources */,
+				A10000000000000000000207 /* NowPlayingController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		A10000000000000000000022 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		A10000000000000000000023 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		A10000000000000000000024 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PocketRemixStudio/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 2.4.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.pocketremix.studio;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		A10000000000000000000025 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PocketRemixStudio/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 2.4.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.pocketremix.studio;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A10000000000000000000020 /* Build configuration list for PBXProject "PocketRemixStudio" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A10000000000000000000022 /* Debug */,
+				A10000000000000000000023 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A10000000000000000000021 /* Build configuration list for PBXNativeTarget "PocketRemixStudio" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A10000000000000000000024 /* Debug */,
+				A10000000000000000000025 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = A10000000000000000000001 /* Project object */;
+}

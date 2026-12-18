@@ -88,7 +88,7 @@ try {
     if (msg.type() === 'error') console.log('[browser console error]', msg.text());
   });
 
-  console.log('1/4 Browser DSP tests…');
+  console.log('1/5 Browser DSP tests…');
   await page.goto(`${baseUrl}/tests/index.html`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => {
     const el = document.getElementById('summary');
@@ -104,7 +104,7 @@ try {
   }
   console.log(`   PASS — ${testSummary.text}`);
 
-  console.log('2/4 Launch studio + MIDI simulation + undo/redo…');
+  console.log('2/5 Launch studio + MIDI simulation + undo/redo…');
   pageErrors.length = 0;
   await page.goto(`${baseUrl}/index.html`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => Boolean(window.pocketRemixStudio?.midi), null, { timeout: 30000 });
@@ -194,7 +194,7 @@ try {
   check(profileResult.beforePanic >= 1, 'No sampler voice before panic');
   check(profileResult.afterPanic === 0, 'Panic did not release sampler voices');
 
-  console.log('3/4 MIDI view DOM + rendering…');
+  console.log('3/5 MIDI view DOM + rendering…');
   await page.click('.tab-btn[data-view="midi"]');
   await page.waitForSelector('#view-midi.active');
   const midiDom = await page.evaluate(() => ({
@@ -728,7 +728,7 @@ try {
   }
   console.log('   PASS — launch, demo, MIDI routing, undo/redo, virtual surface, mapping editor, Learn, sampler, panic, project round-trip, multi-song scenes and reload persistence.');
 
-  console.log('4/4 Mock Web MIDI input: LX25+ detection, note events, disconnect panic, reconnect, CC 120…');
+  console.log('4/5 Mock Web MIDI input: LX25+ detection, note events, disconnect panic, reconnect, CC 120…');
   const midiContext = await browser.newContext({
     viewport: { width: 1440, height: 960 },
     serviceWorkers: 'block'
@@ -1061,6 +1061,179 @@ try {
   }
   await midiContext.close();
   console.log('   PASS — mock Impact LX25+ detection, hardware-path pad/note routing, disconnect panic, reconnect, CC 120, soft takeover on knob/fader and all relative encoder modes.');
+
+  console.log('5/5 Native iOS shell bridge: Core MIDI fallback, Now Playing, remote commands, Files exports…');
+  const iosContext = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    serviceWorkers: 'block'
+  });
+  const iosPage = await iosContext.newPage();
+  const iosErrors = [];
+  iosPage.on('pageerror', (err) => iosErrors.push(String(err)));
+  await iosPage.addInitScript(() => {
+    const state = {
+      remoteHandler: null,
+      nowPlaying: [],
+      downloads: [],
+      midiSent: [],
+      midiPorts: {
+        inputs: [{ id: 'coremidi:in:1', name: 'Impact LX25+', manufacturer: 'Nektar', state: 'connected', connection: 'open' }],
+        outputs: [{ id: 'coremidi:out:2', name: 'Impact LX25+ Out', manufacturer: 'Nektar', state: 'connected', connection: 'open' }]
+      }
+    };
+    window.__iosNative = state;
+    window.prsNative = {
+      isNative: true,
+      platform: 'ios',
+      bridgeVersion: 1,
+      appVersion: '2.4.0',
+      setNowPlaying(info) { state.nowPlaying.push(info || {}); },
+      beginDownload(filename) { state.downloads.push(String(filename || '')); },
+      onRemoteCommand(handler) {
+        state.remoteHandler = handler;
+        return () => { if (state.remoteHandler === handler) state.remoteHandler = null; };
+      }
+    };
+    window.prsNativeMidi = {
+      available: true,
+      onMessage: null,
+      onStateChanged: null,
+      list: async () => ({
+        inputs: state.midiPorts.inputs.map((port) => ({ ...port })),
+        outputs: state.midiPorts.outputs.map((port) => ({ ...port }))
+      }),
+      send(outputId, bytes) { state.midiSent.push({ outputId, bytes: Array.from(bytes || []) }); }
+    };
+    Object.defineProperty(navigator, 'requestMIDIAccess', {
+      configurable: true,
+      value: async () => { throw new DOMException('Web MIDI unavailable in this test', 'NotSupportedError'); }
+    });
+  });
+  await iosPage.goto(`${baseUrl}/index.html`, { waitUntil: 'domcontentloaded' });
+  await iosPage.waitForFunction(() => Boolean(window.pocketRemixStudio?.midi), null, { timeout: 30000 });
+  await iosPage.click('#btnLaunch');
+  await iosPage.waitForFunction(() => {
+    const api = window.pocketRemixStudio;
+    return Boolean(api?.state?.launched && api?.engine?.loaded && api?.state?.currentTrack);
+  }, null, { timeout: 90000 });
+  await iosPage.waitForFunction(() => {
+    const snap = window.pocketRemixStudio?.midi?.getSnapshot();
+    return Boolean(snap?.initialized && snap?.backend === 'coremidi' && snap?.connected);
+  }, null, { timeout: 10000 });
+  await iosPage.waitForFunction(() => /Native iOS shell/.test(document.getElementById('desktopInfoLine')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
+  const iosInitial = await iosPage.evaluate(() => {
+    const api = window.pocketRemixStudio;
+    const snap = api.midi.getSnapshot();
+    const native = window.__iosNative;
+    const nowPlaying = native.nowPlaying[native.nowPlaying.length - 1] || {};
+    return {
+      native: window.prsNative?.isNative === true,
+      appVersion: window.prsNative?.appVersion || '',
+      backend: snap.backend,
+      nativeBackend: snap.nativeBackend,
+      supported: snap.supported,
+      connected: snap.connected,
+      selectedInputId: snap.selectedInputId,
+      selectedInputName: snap.selectedInputName,
+      inputs: snap.inputs.length,
+      outputs: snap.outputs.length,
+      lx25: snap.lx25Detected,
+      nowPlaying,
+      desktopPill: document.getElementById('desktopServerPill')?.textContent || '',
+      desktopInfo: document.getElementById('desktopInfoLine')?.textContent || ''
+    };
+  });
+  check(iosInitial.native && iosInitial.appVersion === '2.4.0', 'Native iOS bridge was not detected');
+  check(iosInitial.backend === 'coremidi' && iosInitial.nativeBackend, `MIDI did not fall back to native Core MIDI: ${iosInitial.backend}`);
+  check(iosInitial.supported && iosInitial.connected && iosInitial.selectedInputId === 'coremidi:in:1', 'Native Core MIDI input was not auto-connected');
+  check(iosInitial.selectedInputName === 'Impact LX25+' && iosInitial.lx25, `Native LX25+ input was not detected: ${iosInitial.selectedInputName}`);
+  check(iosInitial.inputs === 1 && iosInitial.outputs === 1, 'Native Core MIDI port list is wrong');
+  check(iosInitial.nowPlaying.active === true && /Neon Nights/.test(iosInitial.nowPlaying.title || '') &&
+    iosInitial.nowPlaying.playing === false && Math.abs((iosInitial.nowPlaying.duration || 0) - 19.2) < 0.1,
+    `Now Playing metadata is wrong: ${JSON.stringify(iosInitial.nowPlaying)}`);
+  check(iosInitial.desktopPill === 'iOS shell' && /Native iOS shell/.test(iosInitial.desktopInfo), 'iOS shell status is not shown');
+
+  const iosMidi = await iosPage.evaluate(() => {
+    const api = window.pocketRemixStudio;
+    const native = window.__iosNative;
+    const before = api.state.stems.vocals.muted;
+    window.prsNativeMidi.onMessage('coremidi:in:1', [0x90, 36, 100, 0x80, 36, 0]);
+    const after = api.state.stems.vocals.muted;
+    const monitor = api.midi.getSnapshot().monitor.slice(-2).map((entry) => ({ action: entry.action, phase: entry.phase }));
+    api.midi.setOutput('coremidi:out:2');
+    api.midi.setOutputChannel(3);
+    api.midi.setHardwarePreset('4');
+    api.midi.setLedFeedback(true);
+    api.state.stems.vocals.muted = true;
+    api.state.stems.drums.muted = false;
+    api.midi.refreshFeedback(true);
+    return {
+      before, after, monitor,
+      outputs: api.midi.getSnapshot().outputs.map((port) => ({ id: port.id, name: port.name })),
+      selectedOutputName: api.midi.selectedOutputName(),
+      midiSent: native.midiSent.map((entry) => entry.bytes)
+    };
+  });
+  check(iosMidi.after === !iosMidi.before, 'Native Core MIDI pad note did not toggle Vocals mute');
+  check(iosMidi.monitor.some((entry) => entry.action === 'stem.toggleMute:vocals' && entry.phase === 'on'),
+    'Native Core MIDI message was not routed through the MIDI monitor');
+  check(iosMidi.outputs.length === 1 && iosMidi.outputs[0].id === 'coremidi:out:2', 'Native Core MIDI output is missing');
+  check(iosMidi.selectedOutputName === 'Impact LX25+ Out', `Native output was not selected: ${iosMidi.selectedOutputName}`);
+  check(hasBytes(iosMidi.midiSent, [0x92, 36, 127]), 'LED feedback was not forwarded to the native Core MIDI output');
+
+  const iosTransport = await iosPage.evaluate(async () => {
+    const api = window.pocketRemixStudio;
+    const native = window.__iosNative;
+    const waitFor = async (fn, ms = 7000) => {
+      const start = Date.now();
+      while (Date.now() - start < ms) {
+        try { if (fn()) return true; } catch (_) { /* keep waiting */ }
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      }
+      return false;
+    };
+    const handler = native.remoteHandler;
+    if (typeof handler !== 'function') return { error: 'no remote handler' };
+    handler('play', 0);
+    const played = await waitFor(() => api.engine.playing === true && native.nowPlaying.slice(-1)[0]?.playing === true);
+    const playingInfo = native.nowPlaying.slice(-1)[0] || {};
+    handler('seek', 5);
+    const sought = await waitFor(() => Math.abs(api.engine.getSourcePos() - 5) < 0.4);
+    handler('pause', 0);
+    const paused = await waitFor(() => api.engine.playing === false && native.nowPlaying.slice(-1)[0]?.playing === false);
+    const pausedInfo = native.nowPlaying.slice(-1)[0] || {};
+    return {
+      handler: true, played, sought, paused,
+      playing: { active: playingInfo.active, playing: playingInfo.playing, rate: playingInfo.rate, title: playingInfo.title },
+      paused: { active: pausedInfo.active, playing: pausedInfo.playing, rate: pausedInfo.rate },
+      infoCount: native.nowPlaying.length
+    };
+  });
+  check(!iosTransport.error, `Native remote command handler is missing: ${iosTransport.error}`);
+  check(iosTransport.played === true, 'Remote Play command did not start the engine');
+  check(iosTransport.playing.active === true && iosTransport.playing.playing === true && iosTransport.playing.rate === 1 &&
+    /Neon Nights/.test(iosTransport.playing.title || ''), `Now Playing did not update for playback: ${JSON.stringify(iosTransport.playing)}`);
+  check(iosTransport.sought === true, 'Remote seek command did not move the playhead');
+  check(iosTransport.paused === true && iosTransport.paused.active === true && iosTransport.paused.playing === false && iosTransport.paused.rate === 0,
+    `Now Playing did not update for pause: ${JSON.stringify(iosTransport.paused)}`);
+
+  await iosPage.click('.tab-btn[data-view="sessions"]');
+  await iosPage.waitForSelector('#view-sessions.active');
+  const iosDownload = await iosPage.evaluate(async () => {
+    const native = window.__iosNative;
+    const before = native.downloads.length;
+    document.getElementById('btnProjectExport')?.click();
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    return { downloads: native.downloads.slice(before) };
+  });
+  check(iosDownload.downloads.some((name) => /^pocket-remix-.*\.prs\.json$/.test(name)),
+    `Project export did not pass its filename to the native shell: ${JSON.stringify(iosDownload.downloads)}`);
+
+  if (iosErrors.length) {
+    throw new Error(`Page errors during native iOS shell bridge checks:\n${iosErrors.join('\n')}`);
+  }
+  await iosContext.close();
+  console.log('   PASS — native iOS shell bridge: Core MIDI fallback input/output, Now Playing metadata, remote transport commands and Files export filename hints.');
   console.log('All end-to-end checks passed.');
 } finally {
   await browser.close().catch(() => {});

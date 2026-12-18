@@ -1,8 +1,8 @@
 # Pocket Remix Studio — MIDI & Nektar Impact LX25+ Guide
 
-Last reviewed for **v2.3.0**.
+Last reviewed for **v2.4.0**.
 
-> **Hardware testing honesty:** the LX25+ mapping in this guide is built from Nektar's official *Impact LX25+ User Guide* (Pad Map 1 = notes 36–43; User Presets 1/4/5 controller numbers) plus the community Ardour LX transport map (CC 102–107 on channel 16) because the official manual makes the transport buttons programmable but does not print one universal set of transport CCs. **No physical Impact LX25+ was available while building v2.0.0.** Every mapping is editable with MIDI Learn, and a complete virtual LX25+ surface is built into the app so the entire MIDI path can be tested without hardware.
+> **Hardware testing honesty:** the LX25+ mapping in this guide is built from Nektar's official *Impact LX25+ User Guide* (Pad Map 1 = notes 36–43; User Presets 1/4/5 controller numbers) plus the community Ardour LX transport map (CC 102–107 on channel 16) because the official manual makes the transport buttons programmable but does not print one universal set of transport CCs. **No physical Impact LX25+ was available while building v2.0.0 or the v2.4.0 native iOS shell.** Every mapping is editable with MIDI Learn, and a complete virtual LX25+ surface is built into the app so the entire MIDI path can be tested without hardware.
 
 ## Quick start
 
@@ -97,6 +97,17 @@ The mapping editor adds a **Project** action group for multi-song live projects 
 These are button-style actions: they fire on press, not on release, and they are not continuous. Map them to pads, the footswitch or transport buttons in **MIDI → Mapping editor**. Pad LEDs light a control mapped to `project.song:N` while that song is active, and to `scene.launch:N` while that scene is active. `scene.next`/`scene.prev` and the next/previous-song actions do not have their own LED state.
 
 Scenes store the mixer/FX, quantize, loop, cues, pad banks and active bank/target — not audio or captured samples. Song and scene switches go through the same external-state reset as a project load, so relative encoders and soft takeover re-arm. Song audio is never embedded: manage songs and scenes in **Sessions → Project songs & scenes**; if a song’s track is missing, the switch reports an error and the song keeps its saved state until the audio is re-imported. No physical LX25+ was available to validate these new mappings or their LED feedback on hardware.
+
+## Native Core MIDI fallback (iOS shell, v2.4.0)
+
+The native iOS shell (`ios/`) wraps the same PWA in a SwiftUI/`WKWebView` app. Web MIDI is still tried first; **native Core MIDI is used automatically when Web MIDI is unavailable, rejected, or lists no inputs/outputs while Core MIDI sees devices**. The fallback appears in the MIDI tab as native Core MIDI, and is auto-enabled at launch inside the shell (the “Enable MIDI” button shows MIDI Enabled once connected).
+
+- **Inputs and outputs** come from the system’s Core MIDI sources and destinations (USB/Lightning MIDI, network MIDI and other class-compliant devices the system exposes). The selected input uses the same auto-connect preference (LX25+ first, then the first connected input), channel filter, input monitor, profile detection, Learn overrides, stuck-note guard and panic paths as Web MIDI.
+- **Hot-plug**: Core MIDI setup notifications refresh the port list and re-run input selection; unplugging the selected input releases notes and triggers panic, like the Web MIDI disconnect path.
+- **MIDI Out**: the feedback/clock bytes use the same `MidiController` logic (pad LEDs 36–43, knob CC echo, transport CC 106, optional 24-PPQN clock, panic cleanup) and are sent to the selected Core MIDI destination.
+- **Packet handling**: Core MIDI input packets are split into individual MIDI messages in `js/ios-bridge.js` with per-input buffering and running-status support; two-byte program-change/channel-pressure messages and real-time/SysEx bytes are passed through to the monitor.
+
+The bridge is optional: in a browser/PWA, `js/ios-bridge.js` does nothing. **No physical LX25+ or other Core MIDI hardware was available for validation**, and the iOS shell has only been compile-checked and tested with a mocked native host in Chromium; real Core MIDI routing on an iPhone still needs the manual checklist in `ios/README.md`. Web MIDI availability inside `WKWebView` depends on WebKit and the local `prs://` scheme; Core MIDI is the fallback for that case.
 
 ## Relative encoders and soft takeover
 
@@ -265,6 +276,7 @@ Pocket Remix Studio outputs through Chromium/Web Audio to the **OS default audio
 
 - Physical LX25+ hardware verification (no unit available).
 - Physical validation of the v2.3.0 Project/scene MIDI actions and their pad LED feedback (tested with simulated/virtual controls only).
+- Physical validation of the v2.4.0 iOS Core MIDI fallback (input, hot-plug, MIDI Out feedback/clock) and the iOS shell’s background/Now Playing behaviour; the shell was compile-checked in CI and bridge-tested with a mocked host only.
 - NRPN, 14-bit CC pairs, MPE, SysEx, MIDI clock input/follow and MTC sync, mid-play Song Position updates on seeks, MIDI Out mirroring of played notes/pads beyond LED/CC/clock feedback, motorized fader support and configurable relative sensitivity (each relative detent is one CC-scale step).
 - General played-note MIDI Out mirroring; output feedback is limited to pad/knob LEDs, the transport play indicator and clock/transport messages.
 - More than one input at a time (the app listens to one selected input; auto-connect prefers the LX25+).

@@ -2,7 +2,7 @@
 
 A touch-first stem remixing studio for iPhone 11, built as an installable Progressive Web App, plus a cross-platform **Windows 11 / Linux desktop workstation** with a full **Nektar Impact LX25+ MIDI** layer. It is a real four-stem Web Audio instrument, not a mock: every fader, loop, cue, effect, meter, recording and export is wired to live audio.
 
-No paid APIs, accounts, subscriptions or mandatory cloud processing. The demo song, stem split, mixing, effects, recording and WAV bounce work on-device. The desktop app adds Web MIDI permission handling, a virtual LX25+ surface, performance profiles with MIDI Learn, portable project files, and one-click management of the optional local neural server.
+No paid APIs, accounts, subscriptions or mandatory cloud processing. The demo song, stem split, mixing, effects, recording and WAV bounce work on-device. The desktop app adds Web MIDI permission handling, a virtual LX25+ surface, performance profiles with MIDI Learn, portable project files, and one-click management of the optional local neural server. A native SwiftUI/WKWebView **iOS shell** adds AVAudioSession background playback, Files sharing for takes/exports, Now Playing/Lock Screen controls and a native Core MIDI fallback.
 
 ## Install on iPhone 11
 
@@ -15,6 +15,16 @@ No paid APIs, accounts, subscriptions or mandatory cloud processing. The demo so
 Portrait and landscape both work, including the six-tab bar (Remix, MIDI, Music, Spotify, Sessions, Guide).
 
 > The preview must be opened over **HTTPS** (or localhost) for AudioWorklet, the pitch shifter and the service worker. A plain `http://192.168.x.x` address is not a secure context on iOS, so key lock and offline caching fall back or fail.
+
+## Build the native iOS shell (macOS + Xcode)
+
+The `ios/` folder contains a SwiftUI + `WKWebView` iPhone app that wraps this same web studio without duplicating its files. See [ios/README.md](ios/README.md) for the full checklist.
+
+1. Open `ios/PocketRemixStudio.xcodeproj` in Xcode 15 or newer (deployment target iOS 16.0).
+2. Select the **PocketRemixStudio** scheme and your iPhone or a simulator; for a device, choose your Apple development team under **Signing & Capabilities**.
+3. Press **Run**, then tap **Launch Studio** once to unlock Web Audio.
+
+The shell adds **AVAudioSession background playback**, **Files exports** under **On My iPhone → Pocket Remix → Exports**, **Now Playing / Lock Screen controls**, and a **native Core MIDI fallback** when Web MIDI is unavailable or incomplete. It has a macOS CI simulator compile check and mocked-bridge E2E tests; it has not been run on real iOS hardware here, and no IPA/TestFlight packaging is included. `xcodebuild` steps and manual device checks are in [ios/README.md](ios/README.md).
 
 ## Install on Windows 11 and Linux (desktop)
 
@@ -38,6 +48,7 @@ Connect a Nektar **Impact LX25+** over USB (Pad Map 1; hardware Presets 1/4/5 ar
 - **Virtual LX25+ surface**: 6 transport buttons, 8 pads, 25 chromatic keys, 8 knobs, fader, pitch bend, mod wheel and footswitch using the same simulated MIDI path as hardware, so everything can be tested without a controller.
 - **Chromatic sampler**: first captured sample pitched from C4, or a built-in three-oscillator synth; 12 voices with oldest-voice stealing, velocity, vibrato and ±2 semitone pitch bend.
 - **Desktop workstation**: Windows 11 x64 installer/portable, Linux AppImage/deb, secure local protocol, Web MIDI permissions, background audio, one-click local server install/start/stop with log, OS sound-settings shortcut, detected audio outputs, fullscreen. Audio follows the OS default route (Voicemeeter on Windows, PipeWire/PulseAudio/ALSA on Linux); no ASIO/Voicemeeter API or fake loopback.
+- **Native iOS shell** (`ios/`): SwiftUI/WKWebView wrapper for the PWA with AVAudioSession `.playback` background audio and interruption handling, WKDownload Files exports (named takes/exports under Documents/Exports), Now Playing metadata and Lock Screen/Control Centre Play/Pause/Toggle/Stop/seek, and a native Core MIDI fallback feeding the existing MIDI engine when Web MIDI is insufficient. Built from source in Xcode; no IPA/TestFlight packaging or device validation yet.
 - **Multi-song projects & scene chains**: Sessions → Project songs & scenes keeps an ordered set of songs, each with its own track reference, mixer/FX, quantize, loop, cues, pad banks and up to 32 named scene snapshots. Switch songs and launch/reorder scenes from the UI or new Project MIDI mappings (`project.nextSong`, `project.song:0–7`, `scene.next`, `scene.launch:0–7`); the live project auto-saves on-device. Song audio stays in the Offline Library or local server.
 - **Portable project files & undo/redo**: `.prs.json` v3 export/import of the multi-song project + scene chains, saved sessions, preferences and MIDI profiles/settings (audio is not embedded; `stemCache` hints travel with songs and v2 single-song files still import), Redo beside Undo, and continuous MIDI knob/fader gestures grouped into one undo step.
 - **Four-stem mixing console**: Vocals, Drums, Bass and Other with large touch faders, mute, solo, post-fader animated meters, interactive waveform, play/pause/seek/restart, master fader and master meter.
@@ -120,6 +131,7 @@ No client secret is stored. OAuth uses Authorization Code + PKCE in the browser.
 | Automated browser test page | Verified (v1.0) | `tests/` ran on the iPhone WebKit preview: 5 of 5 tests passed, including stem-sum error 2.26e-8, ten FX racks, and 100/128 BPM click detection. `npm run test:e2e` runs the same suite plus desktop/MIDI flows in headless Chromium in CI. |
 | MIDI engine, LX25+ profiles, Learn, sampler, virtual surface | Code complete; automated tests | Node unit tests (`npm run test:midi`) and headless browser E2E in CI. No physical LX25+ hardware testing; transport CC defaults may need Learn. |
 | Windows 11 / Linux desktop packages | CI build; needs hands-on run | Electron shell, NSIS/portable/AppImage/deb targets and workflows added. Not launched/auditioned on the target Ryzen PCs; unsigned builds. |
+| Native iOS shell (background audio, Files, Now Playing, Core MIDI fallback) | Source complete; macOS CI simulator compile; needs iPhone/Xcode validation | SwiftUI/WKWebView app in `ios/` serves the bundled PWA from `prs://app/index.html`. AVAudioSession `.playback` + audio background mode, WKDownload Files exports, Now Playing/remote commands and Core MIDI fallback are implemented; Node/E2E use a mocked host. **Not yet run in Xcode/a simulator/on a physical iPhone here**; no IPA/TestFlight/App Store packaging; AppIcon reuses the 512 px web icon. |
 | One-click local server install/start/stop (desktop) | Code complete; needs first-run check | Copies bundled server to user data, streams install logs, starts `127.0.0.1:8000`. Python 3.10–3.12 + FFmpeg are separate prerequisites; PyTorch/Demucs download on first install. |
 | Python server API tests | Automated | `pytest tests/server` covers health, library listing/streaming, traversal protection, CORS and missing-Demucs paths without requiring PyTorch/Demucs. |
 | In-browser neural separation | Not bundled | Feasible via ONNX/WASM but heavy for iPhone 11 (see docs/RESEARCH.md). Use the server instead. |
@@ -156,6 +168,8 @@ js/midi-profiles.js        LX25+ presets, profiles, Learn, stuck-note guard
 js/midi-engine.js          Web MIDI access, monitoring, dispatch, profiles
 js/midi-sampler.js         chromatic Web Audio sampler/synth voices
 js/desktop-bridge.js       browser/Electron bridge (window.prsDesktop)
+js/ios-bridge.js           optional iOS shell bridge, Core MIDI shim, MIDI packet parser
+ios/                        SwiftUI/WKWebView iOS shell (Xcode project, Swift, Info.plist, README)
 desktop/main.js            Electron shell: prs:// protocol, MIDI permissions, server manager
 desktop/preload.js         secure preload bridge
 desktop/make-ico.mjs       generates the Windows ICO and Linux PNG icons
@@ -163,7 +177,7 @@ server/main.py             optional FastAPI + Demucs server
 server/README.md           local server setup, API and troubleshooting
 docs/MIDI_GUIDE.md         LX25+ mapping, profiles, Learn, panic and desktop routing
 docs/HARDWARE_COMPATIBILITY.md  target-PC, audio-stack and controller compatibility report
-docs/RELEASE_NOTES.md      v2.3.0 and earlier changes, verification and limits
+docs/RELEASE_NOTES.md      v2.4.0 and earlier changes, verification and limits
 docs/RESEARCH.md             technical research, sources and trade-offs
 docs/PROJECT_STATUS.md       verified progress, known issues, unfinished checks, code map
 docs/TESTING.md              browser tests, manual iPhone checklist and server checks
@@ -171,9 +185,10 @@ ROADMAP.md                    next milestones and platform boundaries
 tests/index.html              browser-run automated tests (open /tests/ on the same origin)
 tests/run-tests.js            helper, BPM, demo, instant-split and FX-rack checks
 tests/node/midi-profiles.test.mjs  Node unit tests for MIDI routing/profiles/Learn/guard
-tests/e2e/run-e2e.mjs        headless Chromium E2E for DSP + desktop/MIDI flows
+tests/node/ios-bridge.test.mjs     Node unit tests for the iOS bridge/Core MIDI shim and packet parsing
+tests/e2e/run-e2e.mjs        headless Chromium E2E for DSP + desktop/MIDI + mocked iOS shell flows
 tests/server/test_server.py  Python API tests for the optional local server
-.github/workflows/ci.yml     CI: unit tests, E2E, server tests, Linux/Windows builds
+.github/workflows/ci.yml     CI: unit tests, E2E, server tests, Linux/Windows builds, iOS simulator compile
 .github/workflows/release.yml  test + desktop builds and versioned GitHub Release assets
 package.json                 Electron/electron-builder/Playwright pins and build config
 ```
@@ -184,12 +199,13 @@ Node/desktop development:
 
 ```bash
 npm install
-npm run test:midi        # MIDI profiles, routing, Learn, stuck-note guard
+npm run test:midi        # MIDI profiles, routing, Learn, stuck-note guard + iOS bridge/Core MIDI shim
 npx playwright install chromium
-npm run test:e2e         # browser DSP suite + desktop/MIDI end-to-end checks
+npm run test:e2e         # browser DSP suite + desktop/MIDI + mocked iOS shell end-to-end checks
 npm start                # launch the Electron desktop shell in development
 npm run dist:win         # Windows NSIS installer + portable exe (run on Windows)
 npm run dist:linux       # Linux AppImage + deb (run on Linux)
+xcodebuild -project ios/PocketRemixStudio.xcodeproj -scheme PocketRemixStudio -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build  # iOS shell compile (macOS)
 ```
 
 For verified progress and continuation notes, read [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md). For the test protocol and measured results, see [docs/TESTING.md](docs/TESTING.md). For deeper technical findings and sources, see [docs/RESEARCH.md](docs/RESEARCH.md). For MIDI mapping and desktop routing, see [docs/MIDI_GUIDE.md](docs/MIDI_GUIDE.md). Future work is in [ROADMAP.md](ROADMAP.md).

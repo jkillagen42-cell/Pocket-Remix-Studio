@@ -122,3 +122,25 @@ jobs:
           path: |
             release/*.exe
           if-no-files-found: error
+
+  ios-shell-build:
+    name: iOS shell build (simulator)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Build SwiftUI/WKWebView iOS shell
+        run: |
+          xcodebuild \
+            -project ios/PocketRemixStudio.xcodeproj \
+            -scheme PocketRemixStudio \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build-ios \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            ONLY_ACTIVE_ARCH=NO \
+            build

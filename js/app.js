@@ -30,6 +30,9 @@ import {
   $, $$, clamp, fmtTime, fmtBytes, uid, toast, downloadBlob,
   hashBytes, hashBlob, chooseAudioMime, fileExtForMime, deepClone
 } from './ui-utils.js';
+import {
+  isIosNative, iosGetInfo, iosSetNowPlaying, iosOnRemoteCommand
+} from './ios-bridge.js';
 
 const TARGETS = ['mix', ...STEM_KEYS];
 const TARGET_LABELS = { mix: 'Mix', vocals: 'Vocals', drums: 'Drums', bass: 'Bass', other: 'Other' };
@@ -83,6 +86,9 @@ let lastMeterTs = 0;
 let lastSpotifyUiTs = 0;
 let lastRecordUiTs = 0;
 let lastMidiFeedbackTs = 0;
+let lastNowPlayingSync = 0;
+let lastNowPlayingSig = '';
+let iosRemoteCleanup = null;
 let rafStarted = false;
 let launchError = '';
 let capabilities = {};
@@ -844,6 +850,7 @@ function refreshBpmUI() {
   updateQualityNote();
   state.waveDirty = true;
   updateLoopSummary();
+  syncIosNowPlaying();
 }
 
 function refreshTransportUI() {
@@ -861,6 +868,7 @@ function refreshTransportUI() {
   }
   refreshQuickModes();
   updateLoopUI();
+  syncIosNowPlaying();
 }
 
 function refreshTrackUI() {
@@ -892,6 +900,7 @@ function refreshTrackUI() {
     dom.stemSourceBadge.className = 'badge strong instant';
   }
   updateQualityNote();
+  syncIosNowPlaying();
 }
 
 function updateLoopSummary() {
@@ -1518,6 +1527,10 @@ function frame(ts) {
   updateTimeLabels();
   updateRecordTick();
   updateSpotifyProgress(ts);
+  if (ts - lastNowPlayingSync > 900) {
+    lastNowPlayingSync = ts;
+    syncIosNowPlaying();
+  }
   if (midi && ts - lastMidiFeedbackTs > 80) {
     lastMidiFeedbackTs = ts;
     try {
@@ -4244,19 +4257,21 @@ function renderMidiStatus(snapshot) {
   if (dom.midiStatusDetail) {
     let text;
     if (!snapshot.supported) {
-      text = 'Web MIDI is not available in this browser. Use the desktop app or Chrome/Edge. The virtual surface below still works.';
+      text = 'Web MIDI is not available in this browser. Use the desktop app, native iOS shell, Chrome or Edge. The virtual surface below still works.';
     } else if (snapshot.error) {
       text = snapshot.error;
     } else if (snapshot.connected) {
-      text = `Connected to ${snapshot.selectedInputName || 'MIDI input'} · channel filter ${midiChannelLabel(snapshot.settings.channel)}` +
+      text = `Connected to ${snapshot.selectedInputName || 'MIDI input'}${snapshot.nativeBackend ? ' via native Core MIDI (iOS shell)' : ''} · channel filter ${midiChannelLabel(snapshot.settings.channel)}` +
         `${snapshot.lx25Detected ? ' · Nektar Impact LX25+ detected' : ''}` +
         `${snapshot.detectedPreset ? ` · hardware Preset ${snapshot.detectedPreset} detected` : ''}.`;
     } else if (snapshot.initialized) {
       text = snapshot.inputs.length
         ? 'MIDI access granted. Choose an input or tap Refresh; Auto-connect picks the LX25+ or the first connected input. The virtual surface works too.'
-        : 'MIDI access granted, but no MIDI inputs are connected. Plug in the LX25+ and tap Refresh. The virtual surface works without hardware.';
+        : snapshot.nativeBackend
+          ? 'Native Core MIDI is active, but no MIDI inputs are connected. Connect the LX25+ and tap Refresh. The virtual surface works without hardware.'
+          : 'MIDI access granted, but no MIDI inputs are connected. Plug in the LX25+ and tap Refresh. The virtual surface works without hardware.';
     } else {
-      text = 'Tap Enable MIDI and allow MIDI access. Web MIDI works in Chrome/Edge, supported Safari versions and the desktop app.';
+      text = 'Tap Enable MIDI and allow MIDI access. Web MIDI works in Chrome/Edge, supported Safari versions, the desktop app and the native iOS shell.';
     }
     dom.midiStatusDetail.textContent = text;
   }
@@ -5294,7 +5309,7 @@ function appendDesktopLog(entry) {
 function renderDesktopStatus(status) {
   if (!dom.desktopServerPill) return;
   if (!isDesktop()) {
-    dom.desktopServerPill.textContent = 'Browser mode';
+    dom.desktopServerPill.textContent = isIosNative() ? 'iOS shell' : 'Browser mode';
     dom.desktopServerPill.className = 'status-pill';
     return;
   }
@@ -5332,7 +5347,7 @@ async function refreshDesktopUI() {
     desktopStatus = null;
     renderDesktopStatus(null);
     if (dom.desktopServerPill) {
-      dom.desktopServerPill.textContent = 'Browser mode';
+      dom.desktopServerPill.textContent = isIosNative() ? 'iOS shell' : 'Browser mode';
       dom.desktopServerPill.className = 'status-pill';
     }
     for (const id of ['btnDesktopStartServer', 'btnDesktopStopServer']) setDesktopButtonDisabled(id, true);
@@ -5413,14 +5428,113 @@ async function setLocalServerUrl(url, opts = {}) {
   return true;
 }
 
+/* ------------------------------------------------------------------ */
+/* Native iOS shell bridge (Now Playing, remote commands, Files)       */
+/* ------------------------------------------------------------------ */
+function iosNowPlayingPayload() {
+  const tr = state.currentTrack;
+  if (!tr || !engine.initialized || !engine.loaded) {
+    return { active: false, playing: false, title: '', artist: '', album: 'Pocket Remix Studio', duration: 0, elapsed: 0, rate: 0 };
+  }
+  const playing = Boolean(engine.playing);
+  const duration = Math.max(0, Number(engine.duration) || 0);
+  let elapsed = 0;
+  try { elapsed = Number(engine.getSourcePos()) || 0; } catch (_) { elapsed = 0; }
+  elapsed = Math.min(duration, Math.max(0, elapsed));
+  const type = tr.sourceType || 'instant';
+  const artist = type === 'demo' ? 'Original Demo' : type === 'ai' ? 'Neural stems' : 'Pocket Remix Studio';
+  return {
+    active: true,
+    playing,
+    title: tr.name || 'Untitled',
+    artist,
+    album: 'Pocket Remix Studio',
+    duration,
+    elapsed,
+    rate: playing ? clamp(state.tempoPercent / 100, 0.5, 1.5) : 0,
+    sourceType: type
+  };
+}
+
+function syncIosNowPlaying(force = false) {
+  if (!isIosNative()) return;
+  const payload = iosNowPlayingPayload();
+  const sig = JSON.stringify(payload);
+  if (!force && sig === lastNowPlayingSig) return;
+  lastNowPlayingSig = sig;
+  iosSetNowPlaying(payload);
+}
+
+async function handleIosRemoteCommand(command, value = 0) {
+  if (command === 'play' || command === 'togglePlayPause') {
+    if (command === 'togglePlayPause' && engine.playing) return handleIosRemoteCommand('pause', 0);
+    if (!engine.initialized) {
+      try { await engine.init(); } catch (_) { return false; }
+    }
+    if (!engine.loaded) return false;
+    try { await engine.ensureRunning(); } catch (_) { /* engine.play reports below */ }
+    if (!engine.playing) await engine.play();
+    refreshTransportUI();
+    syncIosNowPlaying(true);
+    return true;
+  }
+  if (command === 'pause') {
+    if (engine.playing) engine.pause();
+    refreshTransportUI();
+    syncIosNowPlaying(true);
+    return true;
+  }
+  if (command === 'stop') {
+    if (engine.loaded) {
+      if (engine.playing) engine.pause();
+      engine.seek(0);
+      lastTimeSecond = -1;
+      refreshTransportUI();
+      updateLoopUI();
+    }
+    syncIosNowPlaying(true);
+    return true;
+  }
+  if (command === 'seek') {
+    if (engine.initialized && engine.loaded) {
+      engine.seek(clamp(Number(value) || 0, 0, engine.duration || 0));
+      lastTimeSecond = -1;
+      refreshTransportUI();
+      updateLoopUI();
+    }
+    syncIosNowPlaying(true);
+    return true;
+  }
+  if (command === 'sync') {
+    syncIosNowPlaying(true);
+    return true;
+  }
+  return false;
+}
+
+function setupIosBridge() {
+  if (!isIosNative()) return;
+  if (!iosRemoteCleanup) {
+    iosRemoteCleanup = iosOnRemoteCommand((command, value) => {
+      Promise.resolve(handleIosRemoteCommand(String(command || ''), Number(value) || 0))
+        .catch((err) => console.warn('iOS remote command', err));
+    });
+  }
+  syncIosNowPlaying(true);
+}
+
 async function setupDesktopBridge() {
   try { desktopInfo = await getDesktopInfo(); } catch (_) { desktopInfo = null; }
   const desktop = isDesktop();
+  const iosNative = isIosNative();
   if (dom.desktopInfoLine) {
     if (desktop && desktopInfo) {
       const platform = desktopInfo.platform === 'win32' ? 'Windows'
         : desktopInfo.platform === 'linux' ? 'Linux' : (desktopInfo.platform || 'Desktop');
       dom.desktopInfoLine.textContent = `Desktop app ${desktopInfo.appVersion || ''} · ${platform} ${desktopInfo.arch || ''} · Electron ${desktopInfo.versions?.electron || ''} · secure local prs:// protocol. One-click neural server management and OS sound settings are available.`;
+    } else if (iosNative) {
+      const info = iosGetInfo();
+      dom.desktopInfoLine.textContent = `Native iOS shell ${info.appVersion || ''} · SwiftUI/WKWebView host with AVAudioSession background playback, Files exports, Now Playing and native Core MIDI fallback. Desktop one-click neural server setup stays in the Windows/Linux app; connect this iPhone to your PC server URL in Music.`;
     } else {
       dom.desktopInfoLine.textContent = 'Browser/PWA mode. Desktop-only tools (one-click neural server install/start, server log, OS sound settings) are available in the Windows and Linux desktop app; the MIDI engine and virtual surface work here unchanged.';
     }
@@ -5551,13 +5665,13 @@ function bindEvents() {
   bindDesktopEvents();
   // Engine events keep transport, loop, grid and key-lock UI honest even when
   // playback changes without a direct button handler (natural end, pad hold, etc.).
-  engine.on('transport', () => { refreshTransportUI(); updateLoopUI(); syncMidiFeedbackNow(); });
+  engine.on('transport', () => { refreshTransportUI(); updateLoopUI(); syncMidiFeedbackNow(); syncIosNowPlaying(true); });
   engine.on('loop', () => { updateLoopUI(); refreshPadStates(); syncMidiFeedbackNow(); });
-  engine.on('rate', () => { refreshBpmUI(); refreshQuickModes(); refreshPadStates(); syncMidiFeedbackNow(); });
+  engine.on('rate', () => { refreshBpmUI(); refreshQuickModes(); refreshPadStates(); syncMidiFeedbackNow(); syncIosNowPlaying(true); });
   engine.on('grid', () => { refreshBpmUI(); syncMidiFeedbackNow(); });
   engine.on('reverse', () => { refreshQuickModes(); refreshPadStates(); syncMidiFeedbackNow(); });
-  engine.on('trackloaded', () => { refreshTransportUI(); refreshBpmUI(); updateLoopUI(); syncMidiFeedbackNow(); });
-  engine.on('init', () => { updateCapabilityNotice(); refreshBpmUI(); updateSettingsDiagnosticsSoon(); });
+  engine.on('trackloaded', () => { refreshTransportUI(); refreshBpmUI(); updateLoopUI(); syncMidiFeedbackNow(); syncIosNowPlaying(true); });
+  engine.on('init', () => { updateCapabilityNotice(); refreshBpmUI(); updateSettingsDiagnosticsSoon(); syncIosNowPlaying(true); });
 
   dom.btnLaunch.addEventListener('click', () => { launchStudio().catch((err) => toast(err.message || 'Launch failed.', 'error', 5200)); });
   for (const btn of $$('.tab-btn')) btn.addEventListener('click', () => switchView(btn.dataset.view));
@@ -5960,6 +6074,11 @@ function bindEvents() {
       if (engine.initialized) engine.resume().catch(() => {});
       if (state.activeView === 'spotify' && spotify?.isAuthenticated()) spotify.startPolling();
       relayout();
+      syncIosNowPlaying(true);
+    } else {
+      // Send the exact position before iOS backgrounds the web process; the
+      // native Now Playing controller extrapolates from here while playing.
+      syncIosNowPlaying(true);
     }
   });
   window.addEventListener('keydown', (e) => {
@@ -6096,11 +6215,12 @@ async function boot() {
   updateCapabilityNotice();
   updateLoopUI();
   bindEvents();
+  setupIosBridge();
   renderMidiUI(midiSnapshot);
   resizeWaveform();
   registerServiceWorker();
   setupDesktopBridge().catch((err) => console.warn('Desktop bridge setup', err));
-  if (isDesktop()) midi.init().catch(() => {});
+  if (isDesktop() || isIosNative()) midi.init().catch(() => {});
 
   // OAuth redirect return
   try {

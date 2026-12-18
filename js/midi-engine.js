@@ -16,6 +16,7 @@ import {
   midiClockIntervalMs, midiNoteOn, midiNoteOff, midiCC, midiPitchBend, midiSongPosition,
   formatMidiOut, buildFeedbackMessages
 } from './midi-profiles.js';
+import { createNativeMidiAccess, hasNativeMidi } from './ios-bridge.js';
 
 const PROFILE_KEY = 'prs_midi_profiles_v1';
 const SETTINGS_KEY = 'prs_midi_settings_v1';
@@ -44,7 +45,9 @@ export class MidiController {
     }
 
     this.access = null;
-    this.supported = typeof navigator !== 'undefined' && typeof navigator.requestMIDIAccess === 'function';
+    this._initPromise = null;
+    this.supported = (typeof navigator !== 'undefined' && typeof navigator.requestMIDIAccess === 'function') || hasNativeMidi();
+    this.backend = 'none';
     this.error = '';
     this.connected = false;
     this._inputs = [];
@@ -131,6 +134,8 @@ export class MidiController {
     return {
       supported: this.supported,
       initialized: Boolean(this.access),
+      backend: this.backend,
+      nativeBackend: this.backend === 'coremidi',
       connected: this.connected,
       error: this.error,
       inputs: this._inputs.slice(),
@@ -176,32 +181,87 @@ export class MidiController {
   activeProfileId() { return this.settings.activeProfileId; }
 
   async init() {
-    if (this.access) { this._refreshInputs(); return this.getSnapshot(); }
-    if (typeof navigator === 'undefined' || typeof navigator.requestMIDIAccess !== 'function') {
-      this.supported = false;
-      this.error = 'Web MIDI is not available in this browser. Use Chrome, Edge or Safari, or run the desktop app.';
+    if (this._initPromise) return this._initPromise;
+    this._initPromise = this._init();
+    try { return await this._initPromise; }
+    finally { this._initPromise = null; }
+  }
+
+  async _init() {
+    if (this.access) {
+      if (typeof this.access.refresh === 'function') {
+        try { await this.access.refresh(); } catch (_) { /* keep the existing port list */ }
+      }
+      this._refreshInputs();
+      return this.getSnapshot();
+    }
+    this.error = '';
+    const webAvailable = typeof navigator !== 'undefined' && typeof navigator.requestMIDIAccess === 'function';
+    const nativeAvailable = hasNativeMidi();
+    this.supported = webAvailable || nativeAvailable;
+    if (!webAvailable && !nativeAvailable) {
+      this.backend = 'none';
+      this.error = 'Web MIDI is not available in this browser. Use Chrome, Edge or Safari, or run the desktop or iOS app.';
       this._notify(true);
       return this.getSnapshot();
     }
-    this.supported = true;
-    try {
-      try { this.access = await navigator.requestMIDIAccess({ sysex: false }); }
-      catch (err) {
-        if (err?.name === 'TypeError' || err?.name === 'NotSupportedError') this.access = await navigator.requestMIDIAccess();
-        else throw err;
+    let access = null;
+    let webError = null;
+    if (webAvailable) {
+      try {
+        try { access = await navigator.requestMIDIAccess({ sysex: false }); }
+        catch (err) {
+          if (err?.name === 'TypeError' || err?.name === 'NotSupportedError') access = await navigator.requestMIDIAccess();
+          else throw err;
+        }
+        this.backend = 'web';
+      } catch (err) {
+        webError = err;
+        access = null;
       }
-      this.error = '';
-      this.access.onstatechange = () => this._refreshInputs();
-      this._refreshInputs();
-      if (!this._stuckTimer) this._stuckTimer = setInterval(() => this._checkStuck(), 1000);
-      this._bindGlobalPanic();
-      this._notify(true);
-    } catch (err) {
-      this.error = err?.name === 'NotAllowedError' || err?.name === 'SecurityError'
-        ? 'MIDI access was not granted. Tap Enable MIDI and allow MIDI in the browser/OS.'
-        : `Web MIDI could not start: ${err?.message || err}`;
-      this._notify(true);
     }
+    if (access && nativeAvailable) {
+      // A WKWebView can expose Web MIDI yet list no ports. Native Core MIDI is
+      // used when Web MIDI is empty and Core MIDI actually sees devices.
+      try {
+        let webPorts = 0;
+        try { webPorts += access.inputs ? access.inputs.size : 0; } catch (_) { /* ignore */ }
+        try { webPorts += access.outputs ? access.outputs.size : 0; } catch (_) { /* ignore */ }
+        if (webPorts === 0) {
+          const nativeAccess = await createNativeMidiAccess();
+          if (nativeAccess.inputs.size + nativeAccess.outputs.size > 0) {
+            access = nativeAccess;
+            this.backend = 'coremidi';
+          }
+        }
+      } catch (_) { /* keep Web MIDI */ }
+    } else if (!access && nativeAvailable) {
+      try {
+        access = await createNativeMidiAccess();
+        this.backend = 'coremidi';
+        webError = null;
+      } catch (err) {
+        this.backend = 'none';
+        this.error = `Native Core MIDI could not start: ${err?.message || err}`;
+      }
+    }
+    if (!access) {
+      this.backend = 'none';
+      if (!this.error) {
+        this.error = webError?.name === 'NotAllowedError' || webError?.name === 'SecurityError'
+          ? 'MIDI access was not granted. Tap Enable MIDI and allow MIDI in the browser/OS.'
+          : `Web MIDI could not start: ${webError?.message || webError}`;
+      }
+      this._notify(true);
+      return this.getSnapshot();
+    }
+    this.error = '';
+    this.access = access;
+    this.access.onstatechange = () => this._refreshInputs();
+    this._refreshInputs();
+    if (!this._stuckTimer) this._stuckTimer = setInterval(() => this._checkStuck(), 1000);
+    this._bindGlobalPanic();
+    this._notify(true);
     return this.getSnapshot();
   }
 
@@ -303,6 +363,10 @@ export class MidiController {
       this._selectedInput = null;
       this.settings.inputId = '';
     }
+    if (typeof this.access.refresh === 'function') {
+      try { await this.access.refresh(); }
+      catch (err) { this.error = `MIDI refresh failed: ${err?.message || err}`; }
+    }
     this._refreshInputs();
     this._notify(true);
     return this.getSnapshot();
@@ -311,6 +375,9 @@ export class MidiController {
   async selectInput(id) {
     if (!this.access) await this.init();
     if (!this.access) return this.getSnapshot();
+    if (typeof this.access.refresh === 'function') {
+      try { await this.access.refresh(); } catch (_) { /* use the existing port list */ }
+    }
     if (this._selectedInput) this._detachInput(this._selectedInput);
     this.continuous.clearAll();
     const next = Array.from(this.access.inputs.values()).find((input) => input.id === id) || null;

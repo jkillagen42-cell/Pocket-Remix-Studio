@@ -1,3 +1,5 @@
+import { iosBeginDownload } from './ios-bridge.js';
+
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
@@ -46,6 +48,9 @@ export function toast(message, type = '', ms = 2800) {
 }
 
 export function downloadBlob(blob, filename) {
+  // The native iOS WKWebView shell saves downloads to Documents/Exports and uses
+  // this filename hint so the Files export keeps its app-generated name.
+  try { iosBeginDownload(filename); } catch (_) { /* ignore */ }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
