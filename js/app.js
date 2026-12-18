@@ -6103,7 +6103,7 @@ function bindEvents() {
       if (engine.playing) {
         setTimeout(() => {
           if (engine.playing && engine.ctx.state !== 'running') {
-            toast('iOS is still holding Web Audio suspended. Keep this browser on screen, or open the preview in Safari, then tap Play again.', '', 5600);
+            toast('iOS is still holding Web Audio suspended. Keep this browser on screen, or open this page in Safari, then tap Play again.', '', 5600);
           }
         }, 550);
       }

@@ -2,13 +2,12 @@
 
 Pocket Remix Studio is a zero-build static PWA. Its everyday use needs **no Apple Developer account, Mac, paid subscription, cloud processing or paid API**: demo playback, Instant stem split, FX, loops, recording, Offline Library and WAV export run in Safari on the iPhone.
 
-## Direct links
+## Direct link
 
-- **Working direct PWA link (verified):** <https://pocket-remix-studio-fv01--preview.freemilk.app/>
-  - Opened in this chat's browser it redirected to `/index.html` (HTTP 200) and showed the Pocket Remix Studio app with no sign-in and no FreeMilk branding inside the app. The head served `manifest.webmanifest` (`application/manifest+json`, standalone, 192/512/180 icons that all return HTTP 200 `image/png`) and `sw.js` (HTTP 200, `text/javascript`, cache `pocket-remix-v11` precaching the full app shell). An anonymous `web_fetch` outside a browser session returned FreeMilk's “Nothing is published” page, so if Safari ever shows that, use **Publish** as below.
-- **Public PWA link after one free Publish:** <https://pocket-remix-studio-fv01.freemilk.app/>
-  - This address is currently FreeMilk's “There's no site here. Nothing is published at …” HTTP 404 page (it has no manifest, icons or service worker yet). Open **Project Details → Publish** once in FreeMilk (free) to publish the static site there. After that it is a normal public HTTPS link that works in Safari without opening FreeMilk.
-- **Hosting completely outside FreeMilk (optional):** the repository is a ready-to-serve static site with no build step. Upload/copy the repository files (`index.html`, `css/`, `js/`, `icons/`, `manifest.webmanifest`, `sw.js`) to any HTTPS static host (for example Cloudflare Pages, Netlify or any web host; GitHub Pages needs a paid plan while this repository stays private). Then use that host's URL in the steps below. This removes any FreeMilk hosting dependency.
+- **Permanent HTTPS link (GitHub Pages):** <https://jkillagen42-cell.github.io/pocket-remix-studio-app/>
+  - Hosted for free by GitHub Pages from the separate public repository [jkillagen42-cell/pocket-remix-studio-app](https://github.com/jkillagen42-cell/pocket-remix-studio-app). The development repository stays private; only the static PWA files are copied to the public repository. No sign-in and no FreeMilk hosting are involved. The publishing setup and the one-time `PUBLIC_PAGES_TOKEN` secret are described in [PUBLIC_HOSTING.md](PUBLIC_HOSTING.md).
+  - The link serves the app, `manifest.webmanifest` (standalone, relative scope, 192/512/180 icons) and the `pocket-remix-v11` service worker that precaches the full app shell.
+  - If the Pages URL shows GitHub's 404 page, the publish workflow has not run yet: add the `PUBLIC_PAGES_TOKEN` repository secret and run **Actions → Publish standalone PWA to GitHub Pages → Run workflow** (see [PUBLIC_HOSTING.md](PUBLIC_HOSTING.md)).
 
 ## Install on the iPhone 11 (free)
 
@@ -18,25 +17,32 @@ Pocket Remix Studio is a zero-build static PWA. Its everyday use needs **no Appl
 4. Tap **Launch Studio** once. iOS requires this first gesture to unlock Web Audio.
 5. The synthesized demo loads. Use **Music → Choose Audio Files** for your own songs, or **Record live remix** and **Export WAV** in Sessions.
 6. After the first load, the service worker caches the whole app. In Airplane Mode the Home Screen app still opens, loads the demo, splits imported tracks with Instant DSP, applies FX, loops, records and exports WAV, and reloads the Offline Library and saved sessions.
-7. For Updating: open the app once while online; the network-first service worker picks up a new publish and stores the fresh app shell.
+7. For updating: open the app once while online; the network-first service worker picks up a new publish and stores the fresh app shell.
 
 No payment is required for any of this. The optional Demucs server (neural stems) is free open-source software that runs on your own Windows/Linux PC, not in the cloud; Python/PyTorch/FFmpeg are separate prerequisites. The optional Spotify player uses your own free Client ID and, for playback, Spotify Premium; the studio is fully usable without it.
+
+## Hosting and updates (independent of FreeMilk)
+
+- The PWA is a plain static site with no build step and no server. It is published automatically to GitHub Pages by `.github/workflows/publish-public-pwa.yml` when the private repository changes PWA files on `main` (or on manual dispatch).
+- `scripts/sync-public-pwa.mjs` copies only the allow-listed PWA files (`index.html`, `css/app.css`, `js/` browser modules, `icons/`, `manifest.webmanifest`, `sw.js`), the public README and `.nojekyll` — no docs, tests, server, desktop, iOS sources, credentials or private history.
+- Any other HTTPS static host (for example Cloudflare Pages or Netlify) can also serve the same files; the app uses relative paths, a relative manifest scope and a relative service-worker scope, so it works in a subpath such as `/pocket-remix-studio-app/` as well as at a domain root.
+- Full step-by-step hosting setup, token permissions, manual fallbacks and verification checks: [PUBLIC_HOSTING.md](PUBLIC_HOSTING.md).
 
 ## What was verified automatically
 
 - **`tests/node/pwa.test.mjs`:** checks the manifest (`Pocket Remix Studio` / `Pocket Remix`, standalone display, relative start URL and scope, theme/background colours), verifies the 180×180 Apple touch icon and 192×512 icons are real PNGs of the declared sizes, verifies every `APP_SHELL` entry exists, and walks the ES-module import graph from `js/app.js` to confirm every imported module is cached. It also checks the service worker's install, cache-addAll, skipWaiting, cache cleanup, clients.claim, fetch and navigation-fallback handlers.
-- **Chromium E2E step 7/7:** registers the real service worker on a local HTTPS-equivalent `127.0.0.1` origin, confirms the active worker controls the page and that its cache contains the page, manifest, CSS, JS modules, worklets and icons. It then sets the browser offline, reloads from the service-worker cache, confirms the offline page boots and **launches the 19.2 s / 100 BPM demo with no network**.
-- **Not verified here:** installing from Safari's Share menu, a Home Screen launch and iOS filesystem/IndexedDB persistence on a physical iPhone 11 still need the on-device check above. The Chromium E2E uses a local static server on `127.0.0.1`, not the FreeMilk HTTPS host. The shared-browser inspection verified the preview host's page, manifest, icons and served service worker, but it rendered in static background mode with `navigator.serviceWorker` unavailable; actual service-worker installation and offline reload are verified in the Chromium E2E, not yet in iPhone Safari.
+- **Chromium E2E step 7/7:** registers the real service worker on a local `127.0.0.1` origin, confirms the active worker controls the page and that its cache contains the page, manifest, CSS, JS modules, worklets and icons. It then sets the browser offline, reloads from the service-worker cache, confirms the offline page boots and **launches the 19.2 s / 100 BPM demo with no network**.
+- **Not verified here:** installing from Safari's Share menu, a Home Screen launch and iOS filesystem/IndexedDB persistence on a physical iPhone 11 still need the on-device check above. The Chromium E2E uses a local static server on `127.0.0.1`. The public GitHub Pages site is served over HTTPS without authentication; Safari's standalone Home Screen launch and service-worker installation on the iPhone itself still need the on-device check. The per-publish workflow run is recorded in the private repository's Actions tab.
 
-## FreeMilk native iOS Builds — costs and signing limits
+## Optional native iOS shell (Xcode / FreeMilk iOS Builds) — costs and signing limits
 
-Researched from FreeMilk's own site and documentation (December 2026):
+Researched from FreeMilk's own site and documentation (December 2026). This native shell is **optional** and is not needed for the free PWA route above:
 
 - FreeMilk is a **free, ad-supported** iPhone coding agent with a daily model allowance and no subscription or per-token bill. It compiles Swift/SwiftUI projects on remote Macs and streams a live simulator to your iPhone. Remote builds and the streamed simulator need an internet connection.
 - **Building/previewing a native app is free**, but FreeMilk's docs distinguish a streamed simulator preview from an installed app: a preview is not installed on the iPhone. Installing a native build on your own iPhone needs a **device build with code signing and device setup**.
 - **Apple signing cost:** FreeMilk's Terms say publishing to **TestFlight or the App Store requires your own Apple Developer Program membership**. The program costs **$99/year** for individuals/organizations; eligible nonprofits, accredited educational institutions and government entities can apply for a fee waiver. Free apps pay Apple no commission; paid apps/in-app purchases/subscriptions pay Apple's 15% Small Business or 30% standard commission.
 - Apple restricts over-the-air ad-hoc/TestFlight distribution to paid developer accounts. Free Personal Team signing in Xcode on a Mac costs $0, but needs a Mac and a plugged-in iPhone, and those apps expire after **7 days** and must be re-signed. FreeMilk documents that you can export the complete Xcode project to continue on a Mac. FreeMilk's build workflow does not replace Apple's distribution requirements.
-- **Bottom line for a $0 everyday install:** the installable PWA is the only route that needs no Apple Developer Program, no Mac, no subscription and no cloud processing. The native iOS shell/FreeMilk iOS Builds is optional and still needs an Apple signing path for a device install; it also has not been run on a physical iPhone in this environment.
+- **Bottom line for a $0 everyday install:** the installable PWA is the only route that needs no Apple Developer Program, no Mac, no subscription and no cloud processing. The native iOS shell (in `ios/`) is an optional extra and still needs an Apple signing path for a device install; it also has not been run on a physical iPhone in this environment.
 
 Sources:
 

@@ -22,3 +22,7 @@ ios/DerivedData/
 ios/*.xcodeproj/xcuserdata/
 ios/*.xcworkspace/xcuserdata/
 
+# Local staging copy for the public GitHub Pages repository (see scripts/sync-public-pwa.mjs)
+/public-pwa/
+
+

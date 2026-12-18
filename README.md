@@ -6,23 +6,22 @@ No paid APIs, accounts, subscriptions or mandatory cloud processing. The demo so
 
 ## Install free on iPhone 11
 
-**Working direct link (verified in FreeMilk's browser):** <https://pocket-remix-studio-fv01--preview.freemilk.app/>  
-**Public link after one free Publish tap:** <https://pocket-remix-studio-fv01.freemilk.app>
+**Permanent HTTPS link (GitHub Pages):** <https://jkillagen42-cell.github.io/pocket-remix-studio-app/>
 
-The preview link currently serves the app, its standalone manifest and icons, and the `pocket-remix-v11` service worker with no sign-in or FreeMilk branding inside the app. The public link still shows FreeMilk's “Nothing is published” page until you tap **Project Details → Publish** once (free). No Apple Developer account, Mac, subscription, paid API or cloud processing is needed for the PWA.
+The PWA is hosted for free on GitHub Pages from the separate public repository [jkillagen42-cell/pocket-remix-studio-app](https://github.com/jkillagen42-cell/pocket-remix-studio-app). This development repository stays private; only the static PWA files (the app, manifest, service worker, icons, README and `.nojekyll`) are published there. No sign-in, FreeMilk hosting, Apple Developer account, Mac, subscription, paid API or cloud processing is needed.
 
-1. Open the working preview link (or the public link after Publish) in **Safari** on the iPhone 11. If you want hosting independence from FreeMilk too, serve the repository's static files from any HTTPS host; there is no build step.
+1. Open the link in **Safari** on the iPhone 11.
 2. Tap **Share → Add to Home Screen → Add**.
 3. Launch **Pocket Remix** from the Home Screen. Tap **Launch Studio** once; iOS requires this gesture to unlock Web Audio.
 4. The synthesized demo **Neon Nights (100 BPM)** loads automatically. Press **Play**, or import your own audio from **Music**.
-5. After the first load the service worker caches the app: the demo, Instant split, FX, loops, recording, WAV export, Offline Library and saved sessions work offline, independently of the FreeMilk app.
+5. After the first load the service worker caches the app: the demo, Instant split, FX, loops, recording, WAV export, Offline Library and saved sessions work offline, even with Airplane Mode on.
 6. For MIDI, open the **MIDI** tab → **Enable MIDI** (where Safari exposes Web MIDI) or use the built-in virtual LX25+ surface. The optional local Demucs server runs on your own PC, not the cloud; Spotify playback is optional too.
 
-Full free-install notes, PWA verification and the FreeMilk native iOS Builds cost/signing findings are in [docs/INSTALL_IPHONE.md](docs/INSTALL_IPHONE.md).
+Full install notes, the free hosting/publishing guide and verification limits are in [docs/INSTALL_IPHONE.md](docs/INSTALL_IPHONE.md) and [docs/PUBLIC_HOSTING.md](docs/PUBLIC_HOSTING.md).
 
 Portrait and landscape both work, including the six-tab bar (Remix, MIDI, Music, Spotify, Sessions, Guide).
 
-> The public link must be opened over **HTTPS** for AudioWorklet, the pitch shifter and the service worker. A plain `http://192.168.x.x` address is not a secure context on iOS, so key lock and offline caching fall back or fail.
+> The public link must be opened over **HTTPS** for AudioWorklet, the pitch shifter and the service worker. A plain `http://192.168.x.x` address is not a secure context on iOS, so key lock and offline caching fall back or fail. GitHub Pages serves the site over HTTPS automatically.
 
 ## Build the native iOS shell (macOS + Xcode)
 
@@ -70,7 +69,7 @@ Connect a Nektar **Impact LX25+** over USB (Pad Map 1; hardware Presets 1/4/5 ar
 - **WAV export**: renders the current mix offline with current faders, mute/solo, master EQ, safety compression and all FX racks. An active loop is bounced for 4 repeats. The result appears in Sessions for download.
 - **Remix sessions**: save/reload mixer state, FX racks, tempo, pitch, BPM grid, active loop, hot cues, pad layout, mode and track reference.
 - **Offline Library**: imported source audio is copied to IndexedDB so saved sessions can reload after a restart. Stems are recomputed locally (Instant) or re-fetched from the local server cache (Neural).
-- **Installable PWA + offline app shell**: standalone manifest, real 180/192/512 PNG icons and a service-worker app shell that caches every page, script, worklet and icon. Once added to the Home Screen, the demo, Instant split, FX, loops, recording, WAV export, Offline Library and saved sessions work offline with no account, subscription or cloud processing. No Apple Developer Program is needed; native iOS Builds/Safari Home Screen install remains optional.
+- **Installable PWA + offline app shell**: standalone manifest, real 180/192/512 PNG icons and a service-worker app shell that caches every page, script, worklet and icon. Once added to the Home Screen, the demo, Instant split, FX, loops, recording, WAV export, Offline Library and saved sessions work offline with no account, subscription or cloud processing. Hosted free at <https://jkillagen42-cell.github.io/pocket-remix-studio-app/>; no Apple Developer Program is needed and the optional native iOS shell stays a separate source path.
 - **Stem cache management & cleanup** (Music → Stem cache): offline audio and server cached stems are listed per song by content hash, with offline/server/total sizes, reference warnings for saved sessions, live-project songs and the loaded track, per-song **Delete** and **Clear all cached stems**. Deleting never touches original files or rewrites session/project `stemCache` hash links; the server cache is cleared only when online, and queued jobs are kept.
 - **Music library & cache search and filters**: search fields above the Offline Library, Server Music Library and Stem cache filter rows by song name, filename/path or hash prefix. The Stem cache panel adds **All**, **Offline only**, **Server only**, **Both** and **Referenced** filter chips plus a **Largest first** sort toggle; filters combine with the search and are view-only, leaving cache totals, deletions and saved hash links unchanged.
 - **Local Demucs server (optional)**: neural four-stem separation with Meta's open-source `htdemucs` on your Windows/Linux PC, RTX 3060 Ti or RTX 2070. Queue upcoming files; the server caches by content hash so re-import is instant.
@@ -133,7 +132,7 @@ No client secret is stored. OAuth uses Authorization Code + PKCE in the browser.
 | Live recording | Implemented; needs a visible foreground take check | MediaRecorder starts with `audio/mp4` on the iPhone and reports recording state. In the automated preview session the suspended AudioContext produced no chunks, so a foreground take must be checked; WAV export is the verified fallback. |
 | Offline WAV export | Verified | Real OfflineAudioContext bounce on iPhone WebKit: 19.2 s stereo WAV (3,686,444 bytes) in roughly 1–2 s; exported through the UI to Sessions with Download. |
 | Sessions + Offline Library | Verified | Saved/reloaded session state; imported a WAV, split it into four stems, stored the source in IndexedDB, and reloaded it from the Offline Library in 308 ms. |
-| Installable PWA + offline mode | Automated in Node and headless Chromium; Safari/iPhone Home Screen install needs a physical check | Manifest metadata, real 180/192/512 PNG icons, every service-worker `APP_SHELL` file and the full ES-module import graph are tested in Node. Chromium E2E registers the service worker, confirms its cache contains the page/styles/scripts/worklets/icons, reloads with the network disabled and launches the 19.2 s demo offline. No Apple Developer account/subscription/cloud is required; real iPhone Safari install and storage still need on-device verification. |
+| Installable PWA + offline mode | Automated in Node and headless Chromium; hosted free on GitHub Pages; Safari/iPhone Home Screen install needs a physical check | Manifest metadata, real 180/192/512 PNG icons, every service-worker `APP_SHELL` file and the full ES-module import graph are tested in Node. Chromium E2E registers the service worker, confirms its cache contains the page/styles/scripts/worklets/icons, reloads with the network disabled and launches the 19.2 s demo offline. Public HTTPS link (GitHub Pages, no sign-in): <https://jkillagen42-cell.github.io/pocket-remix-studio-app/>; no Apple Developer account/subscription/cloud is required, and real iPhone Safari install and storage still need on-device verification. |
 | Stem cache management & cleanup | Automated with mocked/seeded caches; real PC cache still needs a manual check | Music → Stem cache merges offline audio and server caches by content hash (including legacy 20-char prefixes), shows sizes, warns about saved-session/project/loaded-track references and supports per-song Delete and Clear all. Server exposes `GET/DELETE /api/cache` and `DELETE /api/cache/{id}`; project/session hash links are kept. Covered by Node, Python and Chromium E2E tests without PyTorch/Demucs; live Demucs cache population/cleanup and deleting real stems on the target PCs are unverified. |
 | Music library & cache search and filters | Automated with mocked/seeded libraries | Search fields filter the Offline Library, Server Music Library and Stem cache by song name, filename/path or hash prefix (case-insensitive). Stem cache chips filter All / Offline only / Server only / Both / Referenced, and **Largest first** sorts by total cache size. E2E covers live filtering, empty states, combined search + chip filters and sort toggling with mocked server data and seeded offline metadata; real iPhone keyboard/VoiceOver input and real PC server files are not hands-on tested. |
 | Multi-song projects + scene chains | Automated on demo references; real-file switching needs a manual check | Project songs & scenes UI plus Project MIDI actions are covered by Node tests and Chromium E2E: scene capture/launch, two-song switching, `.prs.json` v3 round-trip with `stemCache` hints and reload persistence. Switching songs whose audio is in the Offline Library or on the local server is not E2E-tested, and no physical LX25+ was available. |
@@ -195,7 +194,8 @@ docs/MIDI_GUIDE.md         LX25+ mapping, profiles, Learn, panic and desktop rou
 docs/HARDWARE_COMPATIBILITY.md  target-PC, audio-stack and controller compatibility report
 docs/RELEASE_NOTES.md      v2.7.0 and earlier changes, verification and limits
 docs/RESEARCH.md             technical research, sources and trade-offs
-docs/INSTALL_IPHONE.md          free iPhone install, PWA offline verification, direct links and FreeMilk native iOS Builds costs/signing
+docs/INSTALL_IPHONE.md          free iPhone install, PWA offline verification and free Safari/GitHub Pages steps
+docs/PUBLIC_HOSTING.md         GitHub Pages publishing: public repository, free fine-grained token secret, sync and verification
 docs/PROJECT_STATUS.md       verified progress, known issues, unfinished checks, code map
 docs/TESTING.md              browser tests, manual iPhone checklist and server checks
 ROADMAP.md                    next milestones and platform boundaries
@@ -207,8 +207,12 @@ tests/node/cache-utils.test.mjs    Node unit tests for cache hash/reference/merg
 tests/node/pwa.test.mjs            Node unit tests for manifest/icons, service-worker app shell and module cache coverage
 tests/e2e/run-e2e.mjs        headless Chromium E2E for DSP + desktop/MIDI + mocked iOS shell/Share sheet + stem-cache + PWA offline flows
 tests/server/test_server.py  Python API tests for the optional local server
+deploy/public-pwa/README.md   public PWA repository README (copied to the public repo)
+deploy/public-pwa/.nojekyll   disables Jekyll on GitHub Pages so the files are served as they are
+scripts/sync-public-pwa.mjs   copies only the allow-listed PWA files into the public publishing staging folder
 .github/workflows/ci.yml     CI: unit tests, E2E, server tests, Linux/Windows builds, iOS simulator compile
 .github/workflows/release.yml  test + desktop builds and versioned GitHub Release assets
+.github/workflows/publish-public-pwa.yml  syncs the standalone PWA to the public GitHub Pages repository
 package.json                 Electron/electron-builder/Playwright pins and build config
 ```
 
