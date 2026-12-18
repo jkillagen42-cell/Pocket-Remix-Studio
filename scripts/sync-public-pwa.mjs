@@ -43,7 +43,8 @@ export const PUBLIC_FILES = [
 
 const PUBLIC_EXTRAS = {
   'README.md': 'deploy/public-pwa/README.md',
-  '.nojekyll': 'deploy/public-pwa/.nojekyll'
+  '.nojekyll': 'deploy/public-pwa/.nojekyll',
+  '.github/workflows/pages.yml': 'deploy/public-pwa/pages.yml'
 };
 
 function copy(source, destination) {

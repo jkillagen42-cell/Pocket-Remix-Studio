@@ -101,7 +101,7 @@ jobs:
           set -euo pipefail
           api="https://api.github.com/repos/${PUBLIC_REPO}"
           headers=(-H "Authorization: Bearer ${TOKEN}" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28")
-          pages_status=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "${headers[@]}" "${api}/pages" -d '{"build_type":"legacy","source":{"branch":"main","path":"/"}}')
+          pages_status=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "${headers[@]}" "${api}/pages" -d '{"build_type":"workflow"}')
           if [ "$pages_status" = "201" ] || [ "$pages_status" = "409" ]; then
             http_status=$(curl -sS -o /dev/null -w '%{http_code}' -X PUT "${headers[@]}" "${api}/pages" -d '{"https_enforced":true}')
             if [ "$http_status" != "204" ]; then
