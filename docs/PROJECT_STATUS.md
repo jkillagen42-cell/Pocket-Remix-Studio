@@ -2,6 +2,8 @@
 
 Last verified build: **v2.0.0 desktop/MIDI expansion** — GitHub Actions CI passed Node MIDI unit tests, headless Chromium browser E2E (including mock Web MIDI and project round-trip), Python server API tests, Linux AppImage/deb build and Windows NSIS/portable build (with artifact upload). A Linux Xvfb Electron smoke test of the `prs://` protocol, preload bridge and IPC is part of CI for the final v2.0.0 commit; see the latest Actions run and [docs/TESTING.md](TESTING.md). The v1.0 PWA was verified in the iPhone WebKit preview (iPhone OS 18.7, AppleWebKit 605.15 / Mobile, 48 kHz AudioContext).
 
+**v2.2.0 addition:** MIDI Out feedback and LED control (pad LED notes 36–43, knob CC echo, transport play indicator), optional MIDI clock/transport output (Start/Continue/Stop, SPP on resume, 24-PPQN clock) with panic-safe output cleanup, and a simulated output path with a MIDI OUT log. Covered by Node helper tests and Chromium E2E with a fake hardware output and simulated path; physical controller LED behaviour and clock timing are unverified.
+
 **v2.1.0 addition:** per-profile relative encoder modes (centre-64, two’s-complement, sign-bit) and soft takeover for absolute knobs/faders. Covered by Node unit tests and the Chromium E2E mock-hardware path; physical endless-encoder behavior and pickup feel on real hardware remain unverified.
 
 **v2.0.0 verification boundary:** the Windows/Linux executables are built in CI but were **not launched on the target Ryzen PCs**, and **no physical Nektar Impact LX25+ was tested**. Audible desktop audio, Voicemeeter/PipeWire/PulseAudio routing, Electron Web MIDI with real hardware and real Demucs CUDA runs remain hands-on checks. Everything else below is either verified automatically or explicitly marked as pending.

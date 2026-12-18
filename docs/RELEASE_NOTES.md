@@ -1,3 +1,24 @@
+# Pocket Remix Studio v2.2.0 — Release Notes
+
+This release adds MIDI Out feedback and LED control plus optional MIDI clock/transport sync for external gear, with panic-safe output cleanup and a testable simulated output path.
+
+## What’s new
+
+- **MIDI output routing** in **MIDI → Controller**: select **Off**, **Simulated output (record only)** or a detected hardware MIDI output, and choose the feedback/panic channel (1–16). Output selection, channel, LED feedback and clock-out settings auto-save with MIDI settings and travel in project files.
+- **LED feedback (global toggle)**: sends pad LED notes 36–43 (Note On velocity 127/0 on the output channel) reflecting the active action state (muted stems, matching active loop length, reverse/isolate, capture arm, loaded sample slots, recording/play), knob CC values for continuous knob actions using the active override CC or LX25+ preset CC, and a transport play indicator on CC 106 (127 playing / 0 stopped/paused). Messages are diffed against a cache so only changes are sent.
+- **Optional MIDI clock + transport out (global toggle)**: while the engine is playing, sends MIDI Start (0xFA) from the top or Song Position Pointer + Continue (0xFB) from a non-zero position, then 24-PPQN Clock (0xF8) at the current effective BPM, and Stop (0xFC) on pause/stop, profile/output changes and panic. Tempo changes reschedule the clock. Clock output is not sample-accurate and follows browser/desktop timers.
+- **Panic-safe output**: Panic sends Note Off for every active feedback note, CC 123 All Notes Off, CC 120 All Sound Off, CC 64 sustain off and pitch-bend centre on the feedback channel, stops the MIDI clock and clears the LED cache so feedback re-syncs on the next poll.
+- **Diagnostics/simulated path**: a **MIDI OUT** log in Diagnostics lists outgoing messages with simulated/not-delivered state; the simulated output records messages without touching hardware and is the default way to test feedback/clock without a physical controller. The app polls feedback/transport state and synchronizes on engine transport/loop/rate/grid/track events.
+
+## Scope and limits
+
+- LED conventions are explicit defaults, not hardware-verified LX25+ behaviour: pad LED notes 36–43, knob CC echo and transport indicator CC 106. The LX25+ may not implement every LED type; use the MIDI OUT log and adjust controller expectations accordingly. The Nektar Impact LX25+ manual has no universal LED-feedback map for these messages, and no physical LX25+ or other controller was available for testing.
+- The feedback channel is one selected channel (default 1); panic cleanup is sent on that channel plus Note Offs for active feedback notes. No MIDI Out mirroring of note/pad performances beyond LED/CC/clock messages.
+- Clock is output only: no MIDI clock input/follow, MTC, Song Position updates during mid-play seeks, or transport counting from external gear. Browser background throttling may affect clock jitter; the desktop shell disables background throttling.
+- All v2.0.0/v2.1.0 limits remain (unsigned builds, target-PC/audible/Demucs/Spotify not hands-on verified, physical endless encoders unverified).
+
+---
+
 # Pocket Remix Studio v2.1.0 — Release Notes
 
 This release adds per-profile relative/endless encoder CC modes and soft takeover for absolute knobs and faders, so physical controls do not jump when their positions or mappings differ.

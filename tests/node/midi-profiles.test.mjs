@@ -28,7 +28,19 @@ import {
   encoderModeLabel,
   decodeRelativeDelta,
   isRelativeEncoderMode,
-  ContinuousCcProcessor
+  ContinuousCcProcessor,
+  LED_PAD_NOTES,
+  FEEDBACK_TRANSPORT_CC,
+  MIDI_CLOCK_PPQN,
+  MIDI_REALTIME,
+  midiClockIntervalMs,
+  midiNoteOn,
+  midiNoteOff,
+  midiCC,
+  midiPitchBend,
+  midiSongPosition,
+  formatMidiOut,
+  buildFeedbackMessages
 } from '../../js/midi-profiles.js';
 
 const studioProfile = () => defaultMidiProfiles()[0];
@@ -102,6 +114,19 @@ test('normalization clamps zones, rejects bad sources/actions and keeps defaults
   assert.equal(normalizeMidiSettings({ channel: '99' }).channel, 'omni');
   assert.equal(normalizeMidiSettings({ channel: 0 }).channel, 'omni');
   assert.equal(normalizeMidiSettings({ activeProfileId: 'x' }).activeProfileId, 'x');
+  const defaults = defaultMidiSettings();
+  assert.equal(defaults.outputId, '');
+  assert.equal(defaults.outputChannel, 1);
+  assert.equal(defaults.ledFeedback, true);
+  assert.equal(defaults.clockOut, false);
+  const outputSettings = normalizeMidiSettings({
+    outputId: 'simulated', outputChannel: 99, ledFeedback: false, clockOut: 1
+  });
+  assert.equal(outputSettings.outputId, 'simulated');
+  assert.equal(outputSettings.outputChannel, 1, 'out-of-range output channel falls back to 1');
+  assert.equal(outputSettings.ledFeedback, false);
+  assert.equal(outputSettings.clockOut, true);
+  assert.equal(normalizeMidiSettings({ outputChannel: 16 }).outputChannel, 16);
   const relative = normalizeProfiles([{ encoderMode: 'relative-twos', softTakeover: true }])[0];
   assert.equal(relative.encoderMode, 'relative-twos');
   assert.equal(relative.softTakeover, true);
@@ -567,4 +592,86 @@ test('ContinuousCcProcessor: soft takeover waits for pickup, applies no jump, th
   proc7.clearAll();
   r = proc7.process({ ...opts, rawValue: 10 });
   assert.equal(r.phase, 'waiting');
+});
+
+
+
+test('MIDI Out helpers build correct bytes and text for LEDs, CC and clock', () => {
+  assert.equal(MIDI_CLOCK_PPQN, 24);
+  assert.equal(LED_PAD_NOTES.length, 8);
+  assert.equal(LED_PAD_NOTES[0], 36);
+  assert.equal(LED_PAD_NOTES[7], 43);
+  assert.equal(FEEDBACK_TRANSPORT_CC, 106);
+  assert.ok(Math.abs(midiClockIntervalMs(120) - 60000 / (120 * 24)) < 1e-9);
+  assert.ok(Math.abs(midiClockIntervalMs(60) - 60000 / (60 * 24)) < 1e-9);
+  assert.equal(midiClockIntervalMs(1), midiClockIntervalMs(20), 'low bpm is clamped');
+  assert.equal(midiClockIntervalMs(9999), midiClockIntervalMs(300), 'high bpm is clamped');
+  assert.equal(midiClockIntervalMs('bad'), midiClockIntervalMs(120));
+  assert.equal(MIDI_REALTIME.clock, 0xF8);
+  assert.equal(MIDI_REALTIME.start, 0xFA);
+  assert.equal(MIDI_REALTIME.continue, 0xFB);
+  assert.equal(MIDI_REALTIME.stop, 0xFC);
+
+  assert.deepEqual(midiNoteOn(1, 36, 127), [0x90, 36, 127]);
+  assert.deepEqual(midiNoteOn(16, 400, 999), [0x9F, 127, 127]);
+  assert.deepEqual(midiNoteOn(0, -5, -1), [0x90, 0, 0]);
+  assert.deepEqual(midiNoteOff(3, 36), [0x82, 36, 0]);
+  assert.deepEqual(midiCC(2, 106, 127), [0xB1, 106, 127]);
+  assert.deepEqual(midiPitchBend(1, 8192), [0xE0, 0x00, 0x40]);
+  assert.deepEqual(midiPitchBend(16, 16383), [0xEF, 0x7F, 0x7F]);
+  assert.deepEqual(midiSongPosition(0), [0xF2, 0, 0]);
+  assert.deepEqual(midiSongPosition(128), [0xF2, 0, 1]);
+  assert.deepEqual(midiSongPosition(99999), [0xF2, 0x7F, 0x7F]);
+
+  assert.equal(formatMidiOut([0xF8]), 'MIDI Clock tick');
+  assert.equal(formatMidiOut([0xFA]), 'MIDI Start');
+  assert.equal(formatMidiOut([0xFB]), 'MIDI Continue');
+  assert.equal(formatMidiOut([0xFC]), 'MIDI Stop');
+  assert.equal(formatMidiOut([0xF2, 0, 1]), 'MIDI Song Position 128');
+  assert.equal(formatMidiOut([0x90, 36, 127]), 'Note On 36 vel 127 · ch 1');
+  assert.equal(formatMidiOut([0x9F, 43, 0]), 'Note On 43 vel 0 · ch 16');
+  assert.equal(formatMidiOut([0x82, 36, 0]), 'Note Off 36 vel 0 · ch 3');
+  assert.equal(formatMidiOut([0xB2, 106, 127]), 'CC 106 value 127 · ch 3');
+  assert.equal(formatMidiOut([0xE0, 0, 64]), 'Pitch Bend 8192 · ch 1');
+  assert.equal(formatMidiOut([0xE2, 0, 64]), 'Pitch Bend 8192 · ch 3');
+  assert.equal(formatMidiOut([]), '');
+});
+
+test('buildFeedbackMessages builds pad, knob and transport feedback sets', () => {
+  const pads = [true, false, true, false, false, false, false, false];
+  const knobs = [{ cc: 89, value: 0.5 }, null, { cc: 90, value: 1 }, { cc: 96, value: 0 }];
+  const msgs = buildFeedbackMessages({
+    pads, knobs, transportPlaying: true, channel: 3,
+    padNotes: LED_PAD_NOTES, transportCc: FEEDBACK_TRANSPORT_CC
+  });
+  // 8 pads + 3 knob entries + 1 transport
+  assert.equal(msgs.length, 12);
+  assert.deepEqual(msgs[0].bytes, [0x92, 36, 127]);
+  assert.equal(msgs[0].key, 'pad:0');
+  assert.deepEqual(msgs[1].bytes, [0x92, 37, 0]);
+  assert.deepEqual(msgs[2].bytes, [0x92, 38, 127]);
+  assert.deepEqual(msgs[7].bytes, [0x92, 43, 0]);
+  const knobMsgs = msgs.filter((m) => m.key.startsWith('knob:'));
+  assert.equal(knobMsgs.length, 3);
+  assert.deepEqual(knobMsgs[0].bytes, [0xB2, 89, 64], '0.5 rounds to 64');
+  assert.deepEqual(knobMsgs[1].bytes, [0xB2, 90, 127]);
+  assert.deepEqual(knobMsgs[2].bytes, [0xB2, 96, 0]);
+  assert.equal(knobMsgs[0].key, 'knob:0:89');
+  const transport = msgs[msgs.length - 1];
+  assert.equal(transport.key, 'transport:play');
+  assert.deepEqual(transport.bytes, [0xB2, 106, 127]);
+  assert.equal(transport.value, 127);
+
+  const off = buildFeedbackMessages({ pads: [], knobs: [], transportPlaying: false, channel: 99 });
+  assert.equal(off.length, 9);
+  assert.deepEqual(off[0].bytes, [0x9F, 36, 0], 'channel clamps to 16');
+  assert.deepEqual(off[off.length - 1].bytes, [0x9F, 106, 0]);
+
+  const custom = buildFeedbackMessages({ pads: [true], channel: 1, padNotes: [60, 61], transportPlaying: true, transportCc: 20 });
+  assert.deepEqual(custom[0].bytes, [0x90, 60, 127]);
+  assert.deepEqual(custom[1].bytes, [0x90, 61, 0]);
+  assert.deepEqual(custom[custom.length - 1].bytes, [0xB0, 20, 127]);
+
+  const extraKnobs = buildFeedbackMessages({ knobs: Array.from({ length: 10 }, (_, i) => ({ cc: i, value: 0.5 })), channel: 16 });
+  assert.equal(extraKnobs.filter((m) => m.key.startsWith('knob:')).length, 8, 'only 8 knobs are sent');
 });

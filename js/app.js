@@ -79,6 +79,7 @@ let lastTimeSecond = -1;
 let lastMeterTs = 0;
 let lastSpotifyUiTs = 0;
 let lastRecordUiTs = 0;
+let lastMidiFeedbackTs = 0;
 let rafStarted = false;
 let launchError = '';
 let capabilities = {};
@@ -1514,6 +1515,13 @@ function frame(ts) {
   updateTimeLabels();
   updateRecordTick();
   updateSpotifyProgress(ts);
+  if (midi && ts - lastMidiFeedbackTs > 80) {
+    lastMidiFeedbackTs = ts;
+    try {
+      midi.syncTransport(getMidiTransportInfo());
+      midi.refreshFeedback();
+    } catch (err) { console.warn('MIDI feedback poll', err); }
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -3441,6 +3449,14 @@ function buildMidiVirtualSurface() {
     dom.midiEncoderMode.innerHTML = ENCODER_MODES
       .map((m) => `<option value="${m.id}">${m.label}</option>`).join('');
   }
+  if (dom.midiOutputChannel && dom.midiOutputChannel.options.length === 0) {
+    for (let c = 1; c <= 16; c++) {
+      const o = document.createElement('option');
+      o.value = String(c);
+      o.textContent = `Channel ${c}`;
+      dom.midiOutputChannel.appendChild(o);
+    }
+  }
   if (dom.midiVirtualTransport && !dom.midiVirtualTransport.childElementCount) {
     dom.midiVirtualTransport.innerHTML = '';
     for (const [logical, label] of MIDI_VIRTUAL_TRANSPORT) {
@@ -3701,15 +3717,84 @@ function renderMidiMonitor(snapshot) {
   }
 }
 
+function renderMidiOutputs(snapshot) {
+  if (dom.midiLedFeedback) dom.midiLedFeedback.checked = snapshot.settings.ledFeedback !== false;
+  if (dom.midiClockOut) dom.midiClockOut.checked = Boolean(snapshot.settings.clockOut);
+  if (dom.midiOutputChannel) dom.midiOutputChannel.value = String(clamp(Number(snapshot.settings.outputChannel) || 1, 1, 16));
+  if (!dom.midiOutputSelect) return;
+  const id = snapshot.settings.outputId || '';
+  const sig = `${JSON.stringify(snapshot.outputs || [])}|${id}`;
+  if (sig === midiSync.outputs) return;
+  midiSync.outputs = sig;
+  const select = dom.midiOutputSelect;
+  select.innerHTML = '';
+  const off = document.createElement('option');
+  off.value = '';
+  off.textContent = 'Off (no MIDI feedback or clock)';
+  select.appendChild(off);
+  const sim = document.createElement('option');
+  sim.value = 'simulated';
+  sim.textContent = 'Simulated output (record only)';
+  select.appendChild(sim);
+  for (const out of snapshot.outputs || []) {
+    const o = document.createElement('option');
+    o.value = out.id;
+    o.textContent = `${out.name}${out.manufacturer ? ` · ${out.manufacturer}` : ''}${out.isLx25 ? ' · LX25+' : ''}${out.state === 'connected' ? '' : ` · ${out.state}`}`;
+    select.appendChild(o);
+  }
+  if (id && id !== 'simulated' && !(snapshot.outputs || []).some((o) => o.id === id)) {
+    const o = document.createElement('option');
+    o.value = id;
+    o.textContent = 'Selected output (unavailable)';
+    select.appendChild(o);
+  }
+  select.value = id;
+}
+
+function renderMidiOutputLog(snapshot) {
+  if (!dom.midiOutputList) return;
+  const entries = snapshot.outbox || [];
+  const last = entries[entries.length - 1];
+  const sig = `${snapshot.outputCount}:${entries.length}:${last?.time || 0}:${last?.text || ''}:${snapshot.settings?.outputId || ''}:${snapshot.settings?.outputChannel || 1}:${snapshot.clockRunning ? 1 : 0}`;
+  if (sig === midiSync.outputLog) return;
+  midiSync.outputLog = sig;
+  dom.midiOutputList.innerHTML = '';
+  if (!entries.length) {
+    const p = document.createElement('p');
+    p.className = 'empty-note';
+    p.textContent = 'No outgoing messages yet. Select a MIDI output (or Simulated) and enable LED feedback or clock out.';
+    dom.midiOutputList.appendChild(p);
+    return;
+  }
+  for (const entry of entries.slice(-40).reverse()) {
+    const row = document.createElement('div');
+    row.className = 'midi-monitor-row';
+    if (entry.delivered === false) row.classList.add('filtered');
+    else if (entry.simulated) row.classList.add('matched');
+    else row.classList.add('system');
+    if (entry.bytes && entry.bytes[0] >= 0xF8) row.classList.add('system');
+    const time = document.createElement('span');
+    time.className = 'midi-monitor-time';
+    time.textContent = new Date(entry.time || Date.now()).toLocaleTimeString([], { hour12: false });
+    row.appendChild(time);
+    row.appendChild(document.createTextNode(
+      `OUT${entry.simulated ? ' · simulated' : ''}${entry.delivered === false ? ' · not delivered' : ''} · ${entry.text || ''}${entry.label ? ` · ${entry.label}` : ''}`
+    ));
+    dom.midiOutputList.appendChild(row);
+  }
+}
+
 function renderMidiUI(snapshot) {
   if (!snapshot) return;
   midiSnapshot = snapshot;
   renderMidiStatus(snapshot);
   renderMidiInputs(snapshot);
+  renderMidiOutputs(snapshot);
   renderMidiProfiles(snapshot);
   renderMidiMappings(snapshot);
   renderMidiVirtualSurface(snapshot);
   renderMidiMonitor(snapshot);
+  renderMidiOutputLog(snapshot);
 }
 
 function handleMidiChange(snapshot) {
@@ -3777,6 +3862,53 @@ function getMidiActionValue(action) {
   }
   if (action === 'synth.vibrato') return midiSampler ? clamp(Number(midiSampler.vibrato) || 0, 0, 1) : 0;
   return null;
+}
+
+function getMidiTransportInfo() {
+  return {
+    playing: Boolean(engine.playing),
+    bpm: engine.initialized ? engine.getEffectiveBpm() : state.bpm,
+    position: engine.initialized && engine.loaded ? engine.getSourcePos() : 0
+  };
+}
+
+function getMidiActionActive(action) {
+  if (!action || typeof action !== 'string') return false;
+  if (action.startsWith('stem.toggleMute:')) {
+    const st = state.stems?.[action.split(':')[1]];
+    return Boolean(st?.muted);
+  }
+  if (action.startsWith('loop.toggle:')) {
+    if (!engine.initialized || !engine.loaded) return false;
+    const loop = engine.getLoop();
+    if (!loop) return false;
+    const part = action.split(':')[1];
+    if (part === 'custom') return true;
+    const beats = Number(part);
+    if (!Number.isFinite(beats)) return false;
+    const beatDur = 60 / Math.max(40, engine.bpm);
+    return Math.abs((loop.end - loop.start) / beatDur - beats) < 0.1;
+  }
+  if (action === 'reverse.toggle') return Boolean(engine.reverse);
+  if (action === 'vocal.iso') return state.isoMode === 'vocal';
+  if (action === 'instrumental') return state.isoMode === 'instrumental';
+  if (action === 'sample.capture') return Boolean(state.sampleCaptureMode);
+  if (action.startsWith('sample.trigger:')) {
+    const idx = Number(action.split(':')[1]);
+    return Boolean(state.samples?.[idx]);
+  }
+  if (action === 'transport.togglePlay') return Boolean(engine.playing);
+  if (action === 'transport.toggleRecord') return Boolean(state.recording);
+  if (action === 'transport.toggleLoop') return Boolean(engine.initialized && engine.loaded && engine.getLoop());
+  return false;
+}
+
+function syncMidiFeedbackNow() {
+  if (!midi) return;
+  try {
+    midi.syncTransport(getMidiTransportInfo());
+    midi.refreshFeedback();
+  } catch (err) { console.warn('MIDI feedback sync', err); }
 }
 
 function handleMidiAction(action, value, payload = {}) {
@@ -4117,6 +4249,51 @@ function bindMidiEvents() {
   }
   if (dom.midiAutoConnect) dom.midiAutoConnect.addEventListener('change', () => { midi?.setAutoConnect(dom.midiAutoConnect.checked); });
   if (dom.midiInputMonitor) dom.midiInputMonitor.addEventListener('change', () => { midi?.setInputMonitor(dom.midiInputMonitor.checked); });
+  if (dom.midiOutputSelect) {
+    dom.midiOutputSelect.addEventListener('change', () => {
+      if (!midi) return;
+      const id = dom.midiOutputSelect.value;
+      midi.setOutput(id);
+      const name = midi.selectedOutputName();
+      toast(id ? `MIDI output: ${name}` : 'MIDI output off', 'ok', 2600);
+    });
+  }
+  if (dom.midiOutputChannel) {
+    dom.midiOutputChannel.addEventListener('change', () => {
+      if (!midi) return;
+      midi.setOutputChannel(Number(dom.midiOutputChannel.value));
+      toast(`MIDI feedback channel ${dom.midiOutputChannel.value}`, 'ok', 2000);
+    });
+  }
+  if (dom.midiLedFeedback) {
+    dom.midiLedFeedback.addEventListener('change', () => {
+      if (!midi) return;
+      midi.setLedFeedback(dom.midiLedFeedback.checked);
+      toast(dom.midiLedFeedback.checked ? 'LED feedback on' : 'LED feedback off', 'ok', 2200);
+    });
+  }
+  if (dom.midiClockOut) {
+    dom.midiClockOut.addEventListener('change', () => {
+      if (!midi) return;
+      midi.setClockOut(dom.midiClockOut.checked);
+      toast(dom.midiClockOut.checked ? 'MIDI clock + transport out on (while playing)' : 'MIDI clock + transport out off', 'ok', 2600);
+    });
+  }
+  if (dom.btnMidiRefreshOut) {
+    dom.btnMidiRefreshOut.addEventListener('click', () => {
+      withMidi(() => midi.reconnect().then((snap) => {
+        toast('MIDI inputs and outputs refreshed', 'ok', 2000);
+        return snap;
+      }));
+    });
+  }
+  if (dom.btnMidiOutputClear) {
+    dom.btnMidiOutputClear.addEventListener('click', () => {
+      if (!midi) return;
+      midi.clearOutbox();
+      renderMidiOutputLog(midi.getSnapshot());
+    });
+  }
   if (dom.midiProfileSelect) {
     dom.midiProfileSelect.addEventListener('change', () => {
       if (!midi) return;
@@ -4620,12 +4797,12 @@ function bindEvents() {
   bindDesktopEvents();
   // Engine events keep transport, loop, grid and key-lock UI honest even when
   // playback changes without a direct button handler (natural end, pad hold, etc.).
-  engine.on('transport', () => { refreshTransportUI(); updateLoopUI(); });
-  engine.on('loop', () => { updateLoopUI(); refreshPadStates(); });
-  engine.on('rate', () => { refreshBpmUI(); refreshQuickModes(); refreshPadStates(); });
-  engine.on('grid', () => { refreshBpmUI(); });
-  engine.on('reverse', () => { refreshQuickModes(); refreshPadStates(); });
-  engine.on('trackloaded', () => { refreshTransportUI(); refreshBpmUI(); updateLoopUI(); });
+  engine.on('transport', () => { refreshTransportUI(); updateLoopUI(); syncMidiFeedbackNow(); });
+  engine.on('loop', () => { updateLoopUI(); refreshPadStates(); syncMidiFeedbackNow(); });
+  engine.on('rate', () => { refreshBpmUI(); refreshQuickModes(); refreshPadStates(); syncMidiFeedbackNow(); });
+  engine.on('grid', () => { refreshBpmUI(); syncMidiFeedbackNow(); });
+  engine.on('reverse', () => { refreshQuickModes(); refreshPadStates(); syncMidiFeedbackNow(); });
+  engine.on('trackloaded', () => { refreshTransportUI(); refreshBpmUI(); updateLoopUI(); syncMidiFeedbackNow(); });
   engine.on('init', () => { updateCapabilityNotice(); refreshBpmUI(); updateSettingsDiagnosticsSoon(); });
 
   dom.btnLaunch.addEventListener('click', () => { launchStudio().catch((err) => toast(err.message || 'Launch failed.', 'error', 5200)); });
@@ -5098,7 +5275,9 @@ async function boot() {
     onMonitor: handleMidiMonitor,
     onLearn: handleMidiLearn,
     onProfileSwitch: handleMidiProfileSwitch,
-    getCurrentValue: getMidiActionValue
+    getCurrentValue: getMidiActionValue,
+    getActionActive: getMidiActionActive,
+    getTransportInfo: getMidiTransportInfo
   });
   midiSnapshot = midi.getSnapshot();
   setMode(state.mode, { save: false });

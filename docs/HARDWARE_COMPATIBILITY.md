@@ -1,6 +1,6 @@
 # Hardware & Platform Compatibility Report
 
-Scope: **Pocket Remix Studio v2.0.0 desktop expansion, updated for v2.1.0** (per-profile relative encoder modes and soft takeover).
+Scope: **Pocket Remix Studio v2.0.0 desktop expansion, updated for v2.1.0 and v2.2.0** (relative encoder modes/soft takeover; MIDI Out feedback, LED control and clock/transport sync).
 
 > Verification boundary: this report separates what was checked in automated builds/tests from what still needs hands-on checks on the named PCs and the physical Nektar Impact LX25+. **No physical LX25+ was available**, and the automated environment has no Windows 11 or Zorin desktop, no RTX 3060 Ti/RTX 2070, and no audible-speaker session. Do not read “supported” as “tested on your exact hardware”.
 
@@ -65,6 +65,7 @@ The desktop packages include the static studio files, Electron shell and the opt
 | --- | --- | --- |
 | MIDI profile/routing unit tests (Node) | `npm run test:midi` in CI | — |
 | Relative encoder modes + soft takeover | Node unit tests for decoding/accumulation/pickup and Chromium E2E through the mock hardware path (knob + fader) | Real endless-encoder convention/direction on your controller, physical pickup feel and edge behavior after long sessions |
+| MIDI Out feedback, LED conventions, clock/transport and panic cleanup | Node byte/format/clock/feedback tests and Chromium E2E against a fake MIDI output + simulated output log | Physical controller LED behaviour (pad notes 36–43, knob CC echo, transport CC 106), hardware clock jitter, external gear sync and real panic recovery |
 | Browser DSP + launch + MIDI simulation + mapping editor + undo/redo | `npm run test:e2e` in CI (headless Chromium) | Audible output on real speakers; Safari/WebKit real MIDI permissions |
 | Local server API (health, library, traversal, CORS, missing-Demucs errors) | `pytest tests/server` in CI | Real Demucs CUDA job on RTX 3060 Ti and RTX 2070 |
 | Windows NSIS + portable build | CI windows-latest (build + artifact upload passed in v2.0.0 CI) | Launch on the 5950X/3060 Ti PC, SmartScreen behavior, Voicemeeter routing, voice/audio output, LX25+ |

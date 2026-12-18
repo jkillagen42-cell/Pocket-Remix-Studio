@@ -1,6 +1,6 @@
 # Pocket Remix Studio — MIDI & Nektar Impact LX25+ Guide
 
-Last reviewed for **v2.1.0**.
+Last reviewed for **v2.2.0**.
 
 > **Hardware testing honesty:** the LX25+ mapping in this guide is built from Nektar's official *Impact LX25+ User Guide* (Pad Map 1 = notes 36–43; User Presets 1/4/5 controller numbers) plus the community Ardour LX transport map (CC 102–107 on channel 16) because the official manual makes the transport buttons programmable but does not print one universal set of transport CCs. **No physical Impact LX25+ was available while building v2.0.0.** Every mapping is editable with MIDI Learn, and a complete virtual LX25+ surface is built into the app so the entire MIDI path can be tested without hardware.
 
@@ -169,6 +169,48 @@ The monitor lists the last 60 messages (newest first): time, type, channel, CC/n
 
 The app’s default page global `window.pocketRemixStudio` exposes `midi` (the controller), `midiSampler`, `midiSnapshot` and helpers for diagnostics in DevTools. It contains no secrets.
 
+## MIDI Out feedback, LED control and clock sync
+
+Open **MIDI → Controller** to route MIDI feedback to a controller or external gear:
+
+- **MIDI output (feedback & clock)** — `Off` (default), `Simulated output (record only)`, or a detected hardware MIDI output (matching LX25+ outputs are labelled). **Refresh** rescans both inputs and outputs.
+- **Feedback & panic channel** — channel 1–16 used for pad/knob/transport LED messages and panic channel messages (default 1).
+- **LED feedback** — send pad/knob LED states and the transport playback indicator (default on, but only transmits when an output is selected).
+- **MIDI clock + transport out** — optional continuous MIDI clock and transport messages while the transport is playing (default off).
+
+These four settings auto-save in MIDI settings (`prs_midi_settings_v1`), are exported in **Export MIDI Config**, and are included in `.prs.json` projects. Output selection is independent of the input filter.
+
+### LED feedback conventions
+
+The app uses simple, documented MIDI messages; the LX25+ and other controllers do not share one universal LED-feedback map, so no physical controller was verified.
+
+- **Pad LEDs**: Note On on the feedback channel for notes **36–43** (Pad Map 1) with velocity **127 = on** and **0 = off**. Pad 1–8 LED state follows the profile’s mapped action where an on/off state exists:
+  - `stem.toggleMute:*` — lit when that stem is muted.
+  - `loop.toggle:N` — lit when a loop is active and its length matches N beats (±0.1 beat); `loop.toggle:custom` — lit when any loop is active.
+  - `reverse.toggle` — lit when reverse is on; `vocal.iso` / `instrumental` — lit while that isolate mode is active.
+  - `sample.capture` — lit while capture arm mode is on; `sample.trigger:N` — lit when sample slot N holds a captured sample.
+  - `transport.togglePlay` — lit while playing; `transport.toggleRecord` — lit while recording; `transport.toggleLoop` — lit when a loop is active.
+  - Other actions (samples trigger flashes, profile switches, etc.) show off unless a state callback defines them. Pads are not lit by incoming held notes.
+- **Knob LEDs**: For each knob 1–8 mapped to a continuous action, the app sends **CC = the knob’s source CC** (a Learn override CC if present, otherwise the LX25+ knob CC for the explicit or detected hardware preset; Universal MIDI knobs without an override are skipped) with value `round(current action value × 127)`.
+- **Transport playback indicator**: **CC 106** with value **127** while playing, **0** while paused/stopped, on the feedback channel.
+- Messages are diffed against a cache; only changed pad notes, knob values or transport state are sent. The cache is reset on profile/preset/action/output/channel changes, panic, config import and as needed so states re-sync. Turning LED feedback off sends Note On velocity 0 for all eight pad LED notes and transport CC 0 before stopping.
+
+### MIDI clock and transport sync
+
+With a MIDI output selected and **MIDI clock + transport out** enabled:
+
+- When play starts from the top (source position ≤ 0.06 s), the app sends **Start (0xFA)**.
+- When play resumes from a non-zero position, it sends **Song Position Pointer (0xF2, sixteenth-note units = position × BPM/60 × 4)** followed by **Continue (0xFB)**.
+- While playing it sends **MIDI Clock (0xF8)** at **24 pulses per quarter note** using the current effective BPM (engine BPM × tempo). Each tick is scheduled with drift compensation; changing BPM reschedules the clock.
+- On pause/stop, output/feedback changes that stop clocking, and panic, it sends **Stop (0xFC)**.
+- Clock output is **output only**; there is no MIDI clock input/follow, no MTC, and no mid-play SPP update on seeks. Clock accuracy follows browser/desktop timers and is not sample-accurate. The app synchronizes on engine transport/loop/rate/grid/track events and polls every ~80 ms in the animation frame; keep the desktop app in the foreground/background audio enabled for best timing.
+
+### Panic-safe output and the simulated path
+
+The **Panic** action (MIDI button, window blur/visibility/hide, input disconnect/profile switch, or CC 120/121/123) also sends output cleanup when an output is selected: **Note Off for every active output feedback note**, **CC 123 All Notes Off**, **CC 120 All Sound Off**, **CC 64 sustain off**, **pitch bend centre (0xE0 0x00 0x40)**, and **MIDI Stop** if the clock is running. The active-note tracker follows every Note On/Note Off sent (including LED notes), and LED feedback re-syncs after panic on the next poll. This protects external gear from stuck notes; channel-level messages use the feedback channel.
+
+**Simulated output (record only)** records every would-be output message in the **MIDI OUT** log in Diagnostics without opening or sending to hardware. This is the testable path for LED/clock/panic behavior with no controller attached; the log labels entries as simulated or not delivered and can be cleared.
+
 ## Desktop audio routing (no fake loopback)
 
 Pocket Remix Studio outputs through Chromium/Web Audio to the **OS default audio output**; it does not bundle an audio driver, ASIO bridge, virtual cable or loopback device.
@@ -207,7 +249,7 @@ Pocket Remix Studio outputs through Chromium/Web Audio to the **OS default audio
 ## Not implemented (honest limits)
 
 - Physical LX25+ hardware verification (no unit available).
-- NRPN, 14-bit CC pairs, MPE, SysEx, MIDI clock/MTC sync, LED feedback to the controller, motorized fader support and configurable relative sensitivity (each relative detent is one CC-scale step).
-- Sending MIDI back to the controller (no MIDI Out mirroring).
+- NRPN, 14-bit CC pairs, MPE, SysEx, MIDI clock input/follow and MTC sync, mid-play Song Position updates on seeks, MIDI Out mirroring of played notes/pads beyond LED/CC/clock feedback, motorized fader support and configurable relative sensitivity (each relative detent is one CC-scale step).
+- General played-note MIDI Out mirroring; output feedback is limited to pad/knob LEDs, the transport play indicator and clock/transport messages.
 - More than one input at a time (the app listens to one selected input; auto-connect prefers the LX25+).
 - Per-stem MIDI pitch bend; pitch bend affects sampler voices only by default (assignable via Learn to other actions with the action dropdown, but value semantics are continuous 0–1 for non-pitch actions).

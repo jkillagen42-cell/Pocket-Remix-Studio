@@ -419,9 +419,19 @@
               <option value="omni">Omni (all channels)</option>
             </select>
           </div>
+          <div class="form-row">
+            <label for="midiOutputSelect">MIDI output (feedback &amp; clock)</label>
+            <div class="input-with-btn"><select id="midiOutputSelect" aria-label="MIDI output"><option value="">Off</option><option value="simulated">Simulated output (record only)</option></select><button id="btnMidiRefreshOut" class="mini-btn" type="button">Refresh</button></div>
+          </div>
+          <div class="form-row">
+            <label for="midiOutputChannel">Feedback &amp; panic channel</label>
+            <select id="midiOutputChannel" aria-label="MIDI feedback channel"></select>
+          </div>
           <div class="midi-toggles">
             <label class="switch-row"><span><strong>Auto-connect</strong><small>Pick the LX25+ or first connected input automatically.</small></span><input id="midiAutoConnect" type="checkbox" checked></label>
             <label class="switch-row"><span><strong>Input monitor</strong><small>Record incoming and simulated messages in the monitor.</small></span><input id="midiInputMonitor" type="checkbox" checked></label>
+            <label class="switch-row"><span><strong>LED feedback</strong><small>Send pad/knob LED states and the transport play indicator to the selected output.</small></span><input id="midiLedFeedback" type="checkbox" checked></label>
+            <label class="switch-row"><span><strong>MIDI clock + transport out</strong><small>Send 24-PPQN clock, Start/Continue and Stop to sync external gear while playing.</small></span><input id="midiClockOut" type="checkbox"></label>
           </div>
           <div class="button-row">
             <button id="btnMidiEnable" class="primary-btn" type="button">Enable MIDI</button>
@@ -509,6 +519,9 @@
           <div class="panel-title-row"><div><p class="eyebrow">DIAGNOSTICS</p><h2>Input monitor</h2></div><button id="btnMidiMonitorClear" class="mini-btn ghost" type="button">Clear</button></div>
           <p class="fineprint" id="midiMonitorNote">Incoming and simulated messages appear here with the mapped control and action. Press Panic (or send CC 120/123) to release any stuck notes.</p>
           <div id="midiMonitorList" class="midi-monitor" aria-live="off"><p class="empty-note">No MIDI messages yet.</p></div>
+          <div class="midi-output-head"><h3 class="midi-map-group-title">MIDI OUT</h3><button id="btnMidiOutputClear" class="mini-btn ghost" type="button">Clear Out Log</button></div>
+          <p class="fineprint">Outgoing feedback and clock messages appear here with simulated/not-delivered state. The simulated output path records messages without sending them to hardware.</p>
+          <div id="midiOutputList" class="midi-monitor" aria-live="off"><p class="empty-note">No outgoing messages yet. Select a MIDI output (or Simulated) and enable LED feedback or clock out.</p></div>
         </section>
       </div>
 

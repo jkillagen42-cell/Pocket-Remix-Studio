@@ -11,7 +11,10 @@ import {
   activeProfile, MIDI_PROFILE_FORMAT, LOGICAL_BY_ID, MIDI_ACTIONS, HARDWARE_PRESETS,
   messageToSource, resolveMessage, detectControllerPreset, learnAssignment,
   clearAssignment, displaySourceForLogical, sourceForLogical, sourceForVirtualControl,
-  formatSourceKey, parseSourceKey, StuckNoteGuard, ContinuousCcProcessor, ENCODER_MODE_IDS
+  formatSourceKey, parseSourceKey, StuckNoteGuard, ContinuousCcProcessor, ENCODER_MODE_IDS,
+  LX25_KNOB_CCS, LED_PAD_NOTES, FEEDBACK_TRANSPORT_CC, MIDI_CLOCK_PPQN, MIDI_REALTIME,
+  midiClockIntervalMs, midiNoteOn, midiNoteOff, midiCC, midiPitchBend, midiSongPosition,
+  formatMidiOut, buildFeedbackMessages
 } from './midi-profiles.js';
 
 const PROFILE_KEY = 'prs_midi_profiles_v1';
@@ -31,6 +34,8 @@ export class MidiController {
     this.onLearn = typeof opts.onLearn === 'function' ? opts.onLearn : () => {};
     this.onProfileSwitch = typeof opts.onProfileSwitch === 'function' ? opts.onProfileSwitch : () => {};
     this.getCurrentValue = typeof opts.getCurrentValue === 'function' ? opts.getCurrentValue : null;
+    this.getActionActive = typeof opts.getActionActive === 'function' ? opts.getActionActive : null;
+    this.getTransportInfo = typeof opts.getTransportInfo === 'function' ? opts.getTransportInfo : null;
 
     this.profiles = this._loadProfiles();
     this.settings = this._loadSettings();
@@ -49,6 +54,16 @@ export class MidiController {
     this.monitor = [];
     this.messageCount = 0;
     this.lastMessageAt = 0;
+    this.outbox = [];
+    this.outputCount = 0;
+    this._outputs = [];
+    this._feedbackCache = new Map();
+    this._activeOutNotes = new Map();
+    this._clockRunning = false;
+    this._clockBpm = 120;
+    this._clockTimer = 0;
+    this._clockNextAt = 0;
+    this._clockTicks = 0;
     this.learnArmed = null;
     this._learnTimer = 0;
     this._stuckTimer = 0;
@@ -137,6 +152,15 @@ export class MidiController {
         remainingMs: Math.max(0, this.learnArmed.until - Date.now())
       } : null,
       monitor: this.monitor.slice(-100),
+      outbox: this.outbox.slice(-100),
+      outputCount: this.outputCount,
+      outputs: this._outputs.slice(),
+      selectedOutputId: this.settings.outputId || '',
+      selectedOutputName: this.selectedOutputName(),
+      clockRunning: this._clockRunning,
+      clockBpm: this._clockBpm,
+      clockTicks: this._clockTicks,
+      activeOutNotes: this._activeOutNotes.size,
       messageCount: this.messageCount,
       lastMessageAt: this.lastMessageAt,
       activeNotes: this.guard.size,
@@ -235,6 +259,8 @@ export class MidiController {
       if (previousSelectedId) this.settings.inputId = '';
     }
     this._inputs.forEach((i) => { i.selected = i.id === this._selectedInput?.id; });
+    this._refreshOutputs();
+    if (this.settings.outputId) this.refreshFeedback(true);
     this._notify();
   }
 
@@ -322,6 +348,307 @@ export class MidiController {
     this.settings.inputMonitor = Boolean(flag);
     this.saveSettings();
     this._notify(true);
+  }
+
+  _refreshOutputs() {
+    let ports = [];
+    try { ports = this.access?.outputs ? Array.from(this.access.outputs.values()) : []; }
+    catch (_) { ports = []; }
+    this._outputs = ports.map((o) => ({
+      id: o.id,
+      name: o.name || 'MIDI output',
+      manufacturer: o.manufacturer || '',
+      state: o.state || 'connected',
+      connection: o.connection || 'closed',
+      isLx25: this._isLx25Input(o),
+      selected: o.id === this.settings.outputId
+    }));
+  }
+
+  selectedOutputName() {
+    const id = this.settings.outputId || '';
+    if (!id) return 'Off';
+    if (id === 'simulated') return 'Simulated (record only)';
+    const out = this._outputs.find((o) => o.id === id);
+    return out ? out.name : 'Unavailable output';
+  }
+
+  _outputPort(id) {
+    if (!id || id === 'simulated' || !this.access?.outputs) return null;
+    try {
+      return this.access.outputs.get(id)
+        || Array.from(this.access.outputs.values()).find((o) => o.id === id)
+        || null;
+    } catch (_) { return null; }
+  }
+
+  _nowMs() {
+    try { return typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now(); }
+    catch (_) { return Date.now(); }
+  }
+
+  _sendOutput(bytes, label = '', opts = {}) {
+    const arr = Array.from(bytes || []).map((b) => Number(b) & 0xFF);
+    if (!arr.length) return false;
+    const id = this.settings.outputId || '';
+    if (!id) return false;
+    const simulated = id === 'simulated';
+    let delivered = simulated;
+    if (!simulated) {
+      const port = this._outputPort(id);
+      if (port && port.state !== 'disconnected' && port.connection !== 'closed') {
+        try { port.send(arr); delivered = true; }
+        catch (err) {
+          this.error = `MIDI output failed: ${err?.message || err}`;
+          delivered = false;
+        }
+      }
+    }
+    const entry = {
+      time: Date.now(), outputId: id, simulated, delivered, bytes: arr,
+      text: formatMidiOut(arr), label: label || ''
+    };
+    this.outbox.push(entry);
+    if (this.outbox.length > 200) this.outbox.shift();
+    this.outputCount++;
+    // Track output notes so panic can always release them.
+    const status = arr[0];
+    const kind = status & 0xF0;
+    const ch = (status & 0x0F) + 1;
+    if (kind === 0x90 && arr[1] != null) {
+      const key = `${ch}:${arr[1]}`;
+      if ((arr[2] || 0) > 0) this._activeOutNotes.set(key, { note: arr[1], channel: ch });
+      else this._activeOutNotes.delete(key);
+    } else if (kind === 0x80 && arr[1] != null) {
+      this._activeOutNotes.delete(`${ch}:${arr[1]}`);
+    }
+    if (!opts.silent) this._notify();
+    return delivered;
+  }
+
+  /** Send a message through the simulated output path (recorded only, never hardware). */
+  simulateOutput(bytes, label = 'Simulated output') {
+    return this._sendOutput(bytes, label);
+  }
+
+  clearOutbox() {
+    this.outbox.length = 0;
+    this._notify(true);
+  }
+
+  setOutput(id) {
+    const next = typeof id === 'string' ? id : '';
+    const old = this.settings.outputId || '';
+    if (next === old) return true;
+    if (old && this._clockRunning) this._stopClock(true);
+    this.settings.outputId = next;
+    this.saveSettings();
+    this._feedbackCache.clear();
+    this._notify(true);
+    if (next) {
+      this.refreshFeedback(true);
+      this.syncTransport(this._transportInfo());
+    }
+    return true;
+  }
+
+  setOutputChannel(channel) {
+    const next = Math.max(1, Math.min(16, Math.round(Number(channel) || 1)));
+    if (next === this.settings.outputChannel) return;
+    this.settings.outputChannel = next;
+    this.saveSettings();
+    this._feedbackCache.clear();
+    this._notify(true);
+    if (this.settings.outputId) this.refreshFeedback(true);
+  }
+
+  setLedFeedback(flag) {
+    const next = Boolean(flag);
+    if (next === this.settings.ledFeedback) return;
+    if (!next && this.settings.outputId) this._turnOffFeedback();
+    this.settings.ledFeedback = next;
+    this.saveSettings();
+    this._notify(true);
+    if (next && this.settings.outputId) this.refreshFeedback(true);
+  }
+
+  setClockOut(flag) {
+    const next = Boolean(flag);
+    if (next === this.settings.clockOut) return;
+    this.settings.clockOut = next;
+    if (!next) this._stopClock(true);
+    this.saveSettings();
+    this._notify(true);
+    if (next && this.settings.outputId) this.syncTransport(this._transportInfo());
+  }
+
+  _transportInfo() {
+    if (!this.getTransportInfo) return { playing: false, bpm: 120, position: 0 };
+    try { return this.getTransportInfo() || { playing: false, bpm: 120, position: 0 }; }
+    catch (_) { return { playing: false, bpm: 120, position: 0 }; }
+  }
+
+  _isActionActive(action) {
+    if (!action || !this.getActionActive) return false;
+    try { return Boolean(this.getActionActive(action)); }
+    catch (_) { return false; }
+  }
+
+  _feedbackCcForLogical(profile, logical) {
+    const m = /^knob([1-8])$/.exec(logical || '');
+    if (!m) return null;
+    const override = profile?.overrides?.[logical];
+    if (override) {
+      const parsed = parseSourceKey(override);
+      if (parsed?.type === 'cc') return parsed.number;
+    }
+    if (profile?.kind !== 'lx25') return null;
+    const preset = profile.controllerPreset === 'auto' ? this.detectedPreset : profile.controllerPreset;
+    const cc = preset ? LX25_KNOB_CCS[preset]?.[Number(m[1]) - 1] : null;
+    return cc != null ? cc : null;
+  }
+
+  /**
+   * Send LED feedback for the active profile to the selected output. Values are
+   * diffed against a cache, so only changed pad notes, knob CCs and the
+   * transport play indicator are transmitted.
+   */
+  refreshFeedback(force = false) {
+    const profile = this.activeProfile();
+    const outputId = this.settings.outputId || '';
+    if (!profile || !outputId) { this._feedbackCache.clear(); return false; }
+    if (!this.settings.ledFeedback) return false;
+    const channel = Math.max(1, Math.min(16, Math.round(Number(this.settings.outputChannel) || 1)));
+    const pads = LED_PAD_NOTES.map((_, i) => this._isActionActive(profile.logicalActions[`pad${i + 1}`]));
+    const knobs = [];
+    for (let i = 1; i <= 8; i++) {
+      const logical = `knob${i}`;
+      const action = profile.logicalActions[logical];
+      const meta = MIDI_ACTIONS[action];
+      if (!meta?.continuous) { knobs.push(null); continue; }
+      const cc = this._feedbackCcForLogical(profile, logical);
+      let value = null;
+      if (this.getCurrentValue) {
+        try {
+          const v = this.getCurrentValue(action, logical);
+          if (v !== null && v !== undefined && v !== '') value = clamp(Number(v), 0, 1);
+        } catch (_) { value = null; }
+      }
+      knobs.push(cc != null && value != null && Number.isFinite(value) ? { cc, value } : null);
+    }
+    const transportPlaying = Boolean(this._transportInfo().playing);
+    const messages = buildFeedbackMessages({
+      pads, knobs, transportPlaying, channel,
+      padNotes: LED_PAD_NOTES, transportCc: FEEDBACK_TRANSPORT_CC
+    });
+    const nextCache = new Map();
+    let sent = 0;
+    for (const msg of messages) {
+      const token = msg.bytes.join(',');
+      nextCache.set(msg.key, token);
+      if (force || this._feedbackCache.get(msg.key) !== token) {
+        this._sendOutput(msg.bytes, msg.label);
+        sent++;
+      }
+    }
+    this._feedbackCache = nextCache;
+    return sent > 0;
+  }
+
+  _turnOffFeedback() {
+    if (!this.settings.outputId) { this._feedbackCache.clear(); return; }
+    const channel = Math.max(1, Math.min(16, Math.round(Number(this.settings.outputChannel) || 1)));
+    for (const note of LED_PAD_NOTES) {
+      this._sendOutput(midiNoteOn(channel, note, 0), 'Pad LED off', { silent: true });
+    }
+    this._sendOutput(midiCC(channel, FEEDBACK_TRANSPORT_CC, 0), 'Transport play LED off', { silent: true });
+    this._feedbackCache.clear();
+    this._notify(true);
+  }
+
+  /**
+   * Sync optional MIDI clock + transport messages to the selected output.
+   * Called from app transport events and the frame poll; safe to call often.
+   */
+  syncTransport(info = {}) {
+    const outputId = this.settings.outputId || '';
+    const playing = Boolean(info.playing);
+    const bpm = clamp(Number(info.bpm) || 120, 20, 300);
+    const position = Math.max(0, Number(info.position) || 0);
+    const want = Boolean(playing && outputId && this.settings.clockOut);
+    if (!want) {
+      if (this._clockRunning) this._stopClock(true);
+      return { active: false, bpm: this._clockBpm };
+    }
+    if (!this._clockRunning) {
+      this._clockRunning = true;
+      this._clockBpm = bpm;
+      this._clockTicks = 0;
+      if (position <= 0.06) {
+        this._sendOutput([MIDI_REALTIME.start], 'MIDI Start');
+      } else {
+        const sixteenths = Math.min(16383, Math.round(position * (bpm / 60) * 4));
+        this._sendOutput(midiSongPosition(sixteenths), `MIDI SPP ${sixteenths}`, { silent: true });
+        this._sendOutput([MIDI_REALTIME.continue], 'MIDI Continue');
+      }
+      this._clockNextAt = this._nowMs() + midiClockIntervalMs(bpm);
+      this._scheduleClockTick();
+      this._notify();
+      return { active: true, bpm };
+    }
+    if (Math.abs(bpm - this._clockBpm) > 0.01) {
+      this._clockBpm = bpm;
+      if (this._clockTimer) { clearTimeout(this._clockTimer); this._clockTimer = 0; }
+      this._clockNextAt = this._nowMs() + midiClockIntervalMs(bpm);
+      this._scheduleClockTick();
+    }
+    return { active: true, bpm: this._clockBpm };
+  }
+
+  _scheduleClockTick() {
+    if (!this._clockRunning) return;
+    if (this._clockTimer) { clearTimeout(this._clockTimer); this._clockTimer = 0; }
+    const interval = midiClockIntervalMs(this._clockBpm);
+    const now = this._nowMs();
+    if (!Number.isFinite(this._clockNextAt) || this._clockNextAt < now - interval * 3) {
+      this._clockNextAt = now + interval;
+    }
+    const delay = Math.max(1, this._clockNextAt - now);
+    this._clockTimer = setTimeout(() => {
+      this._clockTimer = 0;
+      if (!this._clockRunning) return;
+      this._clockNextAt += interval;
+      this._clockTicks++;
+      this._sendOutput([MIDI_REALTIME.clock], 'MIDI Clock', { silent: (this._clockTicks % 12) !== 0 });
+      this._scheduleClockTick();
+    }, delay);
+  }
+
+  _stopClock(sendStop = true) {
+    if (this._clockRunning && sendStop) this._sendOutput([MIDI_REALTIME.stop], 'MIDI Stop');
+    this._clockRunning = false;
+    if (this._clockTimer) { clearTimeout(this._clockTimer); this._clockTimer = 0; }
+    if (sendStop) this._notify();
+  }
+
+  _panicOutput() {
+    if (!this.settings.outputId) {
+      this._activeOutNotes.clear();
+      if (this._clockRunning) this._stopClock(false);
+      return;
+    }
+    const channel = Math.max(1, Math.min(16, Math.round(Number(this.settings.outputChannel) || 1)));
+    const notes = Array.from(this._activeOutNotes.values());
+    for (const n of notes) {
+      this._sendOutput(midiNoteOff(n.channel || channel, n.note, 0), 'Panic note off', { silent: true });
+    }
+    this._sendOutput(midiCC(channel, 123, 0), 'Panic All Notes Off', { silent: true });
+    this._sendOutput(midiCC(channel, 120, 0), 'Panic All Sound Off', { silent: true });
+    this._sendOutput(midiCC(channel, 64, 0), 'Panic sustain off', { silent: true });
+    this._sendOutput(midiPitchBend(channel, 8192), 'Panic pitch bend centre', { silent: true });
+    this._activeOutNotes.clear();
+    if (this._clockRunning) this._stopClock(true);
+    this._feedbackCache.clear();
   }
 
   selectProfile(id) {
@@ -529,6 +856,11 @@ export class MidiController {
     this.detectedPreset = null;
     this.saveProfiles();
     this.saveSettings();
+    this._feedbackCache.clear();
+    if (this.settings.outputId) {
+      this.refreshFeedback(true);
+      this.syncTransport(this._transportInfo());
+    }
     this._notify(true);
     return true;
   }
@@ -910,6 +1242,7 @@ export class MidiController {
     };
     try { this.onAction('synth.play', 0, { ...payload, action: 'synth.play', logical: 'keyboard', actionMeta: MIDI_ACTIONS['synth.play'] }); } catch (_) { /* ignore */ }
     try { this.onAction('pitch.bend', 0, { ...payload, action: 'pitch.bend', logical: 'pitchBend', value: 0, actionMeta: MIDI_ACTIONS['pitch.bend'], phase: 'reset' }); } catch (_) { /* ignore */ }
+    this._panicOutput();
     this._addSystemMonitor('PANIC', `${reason} · released ${entries.length} note${entries.length === 1 ? '' : 's'}`);
     this._notify();
   }
@@ -985,7 +1318,10 @@ export class MidiController {
 
   dispose() {
     clearTimeout(this._notifyTimer);
+    clearTimeout(this._clockTimer);
     clearInterval(this._stuckTimer);
+    this._clockTimer = 0;
+    this._clockRunning = false;
     this.cancelLearn();
     this.panic('dispose');
     if (this._selectedInput) this._detachInput(this._selectedInput);

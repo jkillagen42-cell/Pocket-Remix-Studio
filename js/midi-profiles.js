@@ -497,9 +497,13 @@ export function defaultMidiSettings() {
     version: MIDI_PROFILE_FORMAT,
     activeProfileId: 'lx25-studio',
     inputId: '',
+    outputId: '',
+    outputChannel: 1,
     channel: 'omni',
     autoConnect: true,
     inputMonitor: true,
+    ledFeedback: true,
+    clockOut: false,
     lastControllerPreset: 'auto'
   };
 }
@@ -508,13 +512,18 @@ export function normalizeMidiSettings(input) {
   const d = defaultMidiSettings();
   if (!input || typeof input !== 'object') return d;
   const ch = input.channel;
+  const outCh = Number(input.outputChannel);
   return {
     version: MIDI_PROFILE_FORMAT,
     activeProfileId: typeof input.activeProfileId === 'string' && input.activeProfileId ? input.activeProfileId : d.activeProfileId,
     inputId: typeof input.inputId === 'string' ? input.inputId : '',
+    outputId: typeof input.outputId === 'string' ? input.outputId : '',
+    outputChannel: Number.isInteger(outCh) && outCh >= 1 && outCh <= 16 ? outCh : 1,
     channel: ch === 'omni' || (Number.isInteger(Number(ch)) && Number(ch) >= 1 && Number(ch) <= 16) ? (ch === 'omni' ? 'omni' : Number(ch)) : 'omni',
     autoConnect: input.autoConnect !== false,
     inputMonitor: input.inputMonitor !== false,
+    ledFeedback: input.ledFeedback !== false,
+    clockOut: Boolean(input.clockOut),
     lastControllerPreset: ['auto', '1', '4', '5'].includes(String(input.lastControllerPreset)) ? String(input.lastControllerPreset) : 'auto'
   };
 }
@@ -876,4 +885,111 @@ export class StuckNoteGuard {
     return out;
   }
   get size() { return this.active.size; }
+}
+
+
+/* ------------------------------------------------------------------ */
+/* MIDI Out feedback, LED and clock helpers                            */
+/* ------------------------------------------------------------------ */
+export const LED_PAD_NOTES = Object.freeze([36, 37, 38, 39, 40, 41, 42, 43]);
+export const FEEDBACK_TRANSPORT_CC = 106;
+export const MIDI_CLOCK_PPQN = 24;
+export const MIDI_REALTIME = Object.freeze({
+  clock: 0xF8, start: 0xFA, continue: 0xFB, stop: 0xFC
+});
+
+export function midiClockIntervalMs(bpm) {
+  const b = Math.max(20, Math.min(300, Number(bpm) || 120));
+  return 60000 / (b * MIDI_CLOCK_PPQN);
+}
+
+export function midiNoteOn(channel, note, velocity = 127) {
+  const ch = Math.max(0, Math.min(15, Math.round(Number(channel) || 1) - 1));
+  return [0x90 | ch, Math.max(0, Math.min(127, Math.round(Number(note) || 0))), Math.max(0, Math.min(127, Math.round(Number(velocity) || 0)))];
+}
+
+export function midiNoteOff(channel, note, velocity = 0) {
+  const ch = Math.max(0, Math.min(15, Math.round(Number(channel) || 1) - 1));
+  return [0x80 | ch, Math.max(0, Math.min(127, Math.round(Number(note) || 0))), Math.max(0, Math.min(127, Math.round(Number(velocity) || 0)))];
+}
+
+export function midiCC(channel, controller, value) {
+  const ch = Math.max(0, Math.min(15, Math.round(Number(channel) || 1) - 1));
+  return [0xB0 | ch, Math.max(0, Math.min(127, Math.round(Number(controller) || 0))), Math.max(0, Math.min(127, Math.round(Number(value) || 0)))];
+}
+
+export function midiPitchBend(channel, value14 = 8192) {
+  const ch = Math.max(0, Math.min(15, Math.round(Number(channel) || 1) - 1));
+  const raw = Math.max(0, Math.min(16383, Math.round(Number(value14) || 0)));
+  return [0xE0 | ch, raw & 0x7F, (raw >> 7) & 0x7F];
+}
+
+export function midiSongPosition(sixteenths) {
+  const raw = Math.max(0, Math.min(16383, Math.round(Number(sixteenths) || 0)));
+  return [0xF2, raw & 0x7F, (raw >> 7) & 0x7F];
+}
+
+export function formatMidiOut(bytes) {
+  const arr = Array.from(bytes || []).map((b) => Number(b) & 0xFF);
+  if (!arr.length) return '';
+  const status = arr[0];
+  if (status === MIDI_REALTIME.clock) return 'MIDI Clock tick';
+  if (status === MIDI_REALTIME.start) return 'MIDI Start';
+  if (status === MIDI_REALTIME.continue) return 'MIDI Continue';
+  if (status === MIDI_REALTIME.stop) return 'MIDI Stop';
+  if (status === 0xF2) return `MIDI Song Position ${((arr[2] || 0) << 7) | (arr[1] || 0)}`;
+  const kind = status & 0xF0;
+  const channel = (status & 0x0F) + 1;
+  if (kind === 0x90) {
+    return (arr[2] > 0 ? `Note On ${arr[1]} vel ${arr[2]}` : `Note On ${arr[1]} vel 0`) + ` · ch ${channel}`;
+  }
+  if (kind === 0x80) return `Note Off ${arr[1]} vel ${arr[2] || 0} · ch ${channel}`;
+  if (kind === 0xB0) return `CC ${arr[1]} value ${arr[2]} · ch ${channel}`;
+  if (kind === 0xE0) {
+    const value = ((arr[2] || 0) << 7) | (arr[1] || 0);
+    return `Pitch Bend ${value} · ch ${channel}`;
+  }
+  return `MIDI ${arr.map((b) => b.toString(16).padStart(2, '0')).join(' ')}`;
+}
+
+/**
+ * Build the complete desired LED feedback set for one MIDI output channel:
+ * 8 pad LED note-on values (127 on / 0 off), optional knob CC values, and the
+ * transport play indicator CC. Pure function; the MIDI engine diffs this
+ * against its cache and sends only changes.
+ */
+export function buildFeedbackMessages({
+  pads = [],
+  knobs = [],
+  transportPlaying = false,
+  channel = 1,
+  padNotes = LED_PAD_NOTES,
+  transportCc = FEEDBACK_TRANSPORT_CC
+} = {}) {
+  const ch = Math.max(1, Math.min(16, Math.round(Number(channel) || 1)));
+  const out = [];
+  for (let i = 0; i < 8; i++) {
+    const note = padNotes[i] != null ? padNotes[i] : LED_PAD_NOTES[i];
+    const on = Boolean(pads[i]);
+    const bytes = midiNoteOn(ch, note, on ? 127 : 0);
+    out.push({ key: `pad:${i}`, bytes, value: on ? 127 : 0, label: `Pad ${i + 1} LED ${on ? 'on' : 'off'}` });
+  }
+  for (let i = 0; i < knobs.length && i < 8; i++) {
+    const knob = knobs[i];
+    if (!knob || knob.cc == null) continue;
+    const value = Math.max(0, Math.min(127, Math.round((Number(knob.value) || 0) * 127)));
+    out.push({
+      key: `knob:${i}:${knob.cc}`,
+      bytes: midiCC(ch, knob.cc, value),
+      value,
+      label: `Knob ${i + 1} LED`
+    });
+  }
+  out.push({
+    key: 'transport:play',
+    bytes: midiCC(ch, transportCc, transportPlaying ? 127 : 0),
+    value: transportPlaying ? 127 : 0,
+    label: `Transport play LED ${transportPlaying ? 'on' : 'off'}`
+  });
+  return out;
 }

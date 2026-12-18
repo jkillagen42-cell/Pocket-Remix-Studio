@@ -206,7 +206,12 @@ try {
     learnButtons: document.querySelectorAll('#midiMappings [data-midi-learn]').length,
     profileOptions: document.querySelectorAll('#midiProfileSelect option').length,
     encoderModeOptions: document.querySelectorAll('#midiEncoderMode option').length,
-    softTakeoverControl: Boolean(document.getElementById('midiSoftTakeover'))
+    softTakeoverControl: Boolean(document.getElementById('midiSoftTakeover')),
+    outputSelect: Boolean(document.getElementById('midiOutputSelect')),
+    outputChannelOptions: document.querySelectorAll('#midiOutputChannel option').length,
+    ledFeedbackControl: Boolean(document.getElementById('midiLedFeedback')),
+    clockOutControl: Boolean(document.getElementById('midiClockOut')),
+    outputLog: Boolean(document.getElementById('midiOutputList'))
   }));
   check(midiDom.pads === 8, `Expected 8 virtual pads, got ${midiDom.pads}`);
   check(midiDom.keys === 25, `Expected 25 virtual keys, got ${midiDom.keys}`);
@@ -217,6 +222,10 @@ try {
   check(midiDom.profileOptions === 4, `Expected 4 built-in profiles, got ${midiDom.profileOptions}`);
   check(midiDom.encoderModeOptions === 4, `Expected 4 knob encoder modes, got ${midiDom.encoderModeOptions}`);
   check(midiDom.softTakeoverControl, 'Soft takeover checkbox is missing');
+  check(midiDom.outputSelect, 'MIDI output selector is missing');
+  check(midiDom.outputChannelOptions === 16, `Expected 16 feedback channel options, got ${midiDom.outputChannelOptions}`);
+  check(midiDom.ledFeedbackControl && midiDom.clockOutControl, 'MIDI feedback/clock switches are missing');
+  check(midiDom.outputLog, 'MIDI output log is missing');
 
   // Clicking the virtual pad DOM triggers pointer events and toggles the stem too.
   const padBefore = await page.evaluate(() => window.pocketRemixStudio.state.stems.drums.muted);
@@ -285,6 +294,34 @@ try {
   check(encoderSettings.savedSoft === true, 'Soft takeover was not saved');
   check(encoderSettings.selectValue === 'relative-offset' && encoderSettings.checked === true, 'Encoder setting controls are out of sync');
 
+  // MIDI Out: select the simulated output path and channel through the UI.
+  await page.selectOption('#midiOutputSelect', 'simulated');
+  await page.selectOption('#midiOutputChannel', '5');
+  const outputSettings = await page.evaluate(() => {
+    const api = window.pocketRemixStudio;
+    const snap = api.midi.getSnapshot();
+    const saved = JSON.parse(localStorage.getItem('prs_midi_settings_v1') || '{}');
+    return {
+      outputId: snap.settings.outputId,
+      outputChannel: snap.settings.outputChannel,
+      ledFeedback: snap.settings.ledFeedback,
+      clockOut: snap.settings.clockOut,
+      savedOutputId: saved.outputId || '',
+      savedChannel: saved.outputChannel,
+      selectValue: document.getElementById('midiOutputSelect').value,
+      channelValue: document.getElementById('midiOutputChannel').value,
+      outbox: snap.outbox.length,
+      simulatedDelivered: snap.outbox.filter((e) => e.simulated && e.delivered).length,
+      selectedOutputName: snap.selectedOutputName
+    };
+  });
+  check(outputSettings.outputId === 'simulated', `MIDI output did not select simulated: ${outputSettings.outputId}`);
+  check(outputSettings.outputChannel === 5, `Feedback channel did not update: ${outputSettings.outputChannel}`);
+  check(outputSettings.savedOutputId === 'simulated' && outputSettings.savedChannel === 5, 'MIDI output settings were not saved');
+  check(outputSettings.selectValue === 'simulated' && outputSettings.channelValue === '5', 'MIDI output controls are out of sync');
+  check(outputSettings.outbox > 0 && outputSettings.simulatedDelivered > 0, 'Simulated output path did not record LED feedback');
+  await page.waitForFunction(() => document.querySelectorAll('#midiOutputList .midi-monitor-row').length > 0, null, { timeout: 5000 });
+
   // Portable project round-trip: export, mutate mix + MIDI config, import and verify.
   const projectResult = await page.evaluate(async () => {
     const api = window.pocketRemixStudio;
@@ -292,6 +329,7 @@ try {
     api.state.stems.bass.fader = 0.47;
     api.state.eq.low = 3.5;
     api.state.quantize = 0.25;
+    const settings = api.midi.getSnapshot().settings;
     const project = api.buildProjectFile();
     const original = {
       vocal: api.state.stems.vocals.fader,
@@ -301,6 +339,10 @@ try {
       pad8: api.midi.activeProfile().logicalActions.pad8,
       encoderMode: api.midi.activeProfile().encoderMode,
       softTakeover: api.midi.activeProfile().softTakeover,
+      outputId: settings.outputId,
+      outputChannel: settings.outputChannel,
+      ledFeedback: settings.ledFeedback,
+      clockOut: settings.clockOut,
       format: project.format,
       version: project.version,
       hasMidi: Boolean(project.midi && project.midi.profiles && project.midi.profiles.length >= 4),
@@ -314,7 +356,12 @@ try {
     api.midi.setAction('pad8', 'loop.toggle:2');
     api.midi.setEncoderMode('relative-twos');
     api.midi.setSoftTakeover(false);
+    api.midi.setOutput('');
+    api.midi.setOutputChannel(2);
+    api.midi.setLedFeedback(false);
+    api.midi.setClockOut(true);
     await api.applyImportedProject(JSON.parse(JSON.stringify(project)));
+    const restoredSettings = api.midi.getSnapshot().settings;
     return {
       original,
       restored: {
@@ -324,7 +371,11 @@ try {
         quantize: api.state.quantize,
         pad8: api.midi.activeProfile().logicalActions.pad8,
         encoderMode: api.midi.activeProfile().encoderMode,
-        softTakeover: api.midi.activeProfile().softTakeover
+        softTakeover: api.midi.activeProfile().softTakeover,
+        outputId: restoredSettings.outputId,
+        outputChannel: restoredSettings.outputChannel,
+        ledFeedback: restoredSettings.ledFeedback,
+        clockOut: restoredSettings.clockOut
       }
     };
   });
@@ -340,6 +391,8 @@ try {
   check(projectResult.restored.pad8 === 'loop.toggle:16', `Project import did not restore the MIDI profile mapping: ${projectResult.restored.pad8}`);
   check(projectResult.restored.encoderMode === 'relative-offset', `Project import did not restore the encoder mode: ${projectResult.restored.encoderMode}`);
   check(projectResult.restored.softTakeover === true, 'Project import did not restore soft takeover');
+  check(projectResult.restored.outputId === 'simulated' && projectResult.restored.outputChannel === 5, 'Project import did not restore MIDI output settings');
+  check(projectResult.restored.ledFeedback === true && projectResult.restored.clockOut === false, 'Project import did not restore LED/clock settings');
 
   // Persistence across reload: localStorage restores the edited MIDI profile/action/settings.
   pageErrors.length = 0;
@@ -349,6 +402,8 @@ try {
     const api = window.pocketRemixStudio;
     const saved = JSON.parse(localStorage.getItem('prs_midi_profiles_v1') || '[]');
     const profile = saved.find((p) => p.id === api.midi.activeProfileId());
+    const savedSettings = JSON.parse(localStorage.getItem('prs_midi_settings_v1') || '{}');
+    const settings = api.midi.getSnapshot().settings;
     return {
       action: api.midi.activeProfile().logicalActions.pad8,
       savedAction: profile?.logicalActions?.pad8 || '',
@@ -356,7 +411,13 @@ try {
       softTakeover: api.midi.activeProfile().softTakeover,
       savedMode: profile?.encoderMode || '',
       savedSoft: Boolean(profile?.softTakeover),
-      activeProfileId: api.midi.activeProfileId()
+      activeProfileId: api.midi.activeProfileId(),
+      outputId: settings.outputId,
+      outputChannel: settings.outputChannel,
+      savedOutputId: savedSettings.outputId || '',
+      savedOutputChannel: savedSettings.outputChannel,
+      savedLed: savedSettings.ledFeedback,
+      savedClock: savedSettings.clockOut
     };
   });
   check(persisted.action === 'loop.toggle:16', `Pad 8 action was not restored after reload: ${persisted.action}`);
@@ -365,6 +426,9 @@ try {
   check(persisted.softTakeover === true, 'Soft takeover was not restored after reload');
   check(persisted.savedMode === 'relative-offset' && persisted.savedSoft === true, 'Saved MIDI profile is missing encoder settings');
   check(persisted.activeProfileId === 'lx25-studio', `Active profile was not restored after reload: ${persisted.activeProfileId}`);
+  check(persisted.outputId === 'simulated' && persisted.outputChannel === 5, 'MIDI output settings were not restored after reload');
+  check(persisted.savedOutputId === 'simulated' && persisted.savedOutputChannel === 5, 'Saved MIDI settings are missing output settings');
+  check(persisted.savedLed === true && persisted.savedClock === false, 'Saved MIDI settings are missing LED/clock settings');
 
   if (pageErrors.length) {
     throw new Error(`Page errors during the desktop web-app checks:\n${pageErrors.join('\n')}`);
@@ -401,12 +465,29 @@ try {
     }
     const input = new FakeMidiInput('lx25-test', 'Impact LX25+', 'Nektar');
     const inputs = new Map([['lx25-test', input]]);
+    class FakeMidiOutput {
+      constructor(id, name, manufacturer) {
+        this.id = id;
+        this.name = name;
+        this.manufacturer = manufacturer;
+        this.state = 'connected';
+        this.connection = 'open';
+        this.sent = [];
+      }
+      send(bytes) {
+        this.sent.push(Array.from(bytes).map((b) => Number(b) & 255));
+      }
+      clear() { this.sent.length = 0; }
+    }
+    const output = new FakeMidiOutput('lx25-out', 'Impact LX25+ Out', 'Nektar');
+    const outputs = new Map([['lx25-out', output]]);
     window.__fakeMidiInput = input;
+    window.__fakeMidiOutput = output;
     Object.defineProperty(navigator, 'requestMIDIAccess', {
       configurable: true,
       value: async () => ({
         inputs,
-        outputs: new Map(),
+        outputs,
         sysexEnabled: false,
         onstatechange: null
       })
@@ -578,6 +659,110 @@ try {
   check(Math.abs(ccModes.vocalVirtual - 32 / 127) < 1e-9, `Virtual knob did not bypass relative decoding: ${ccModes.vocalVirtual}`);
   check(ccModes.savedMode === 'relative-sign' && ccModes.savedSoft === true,
     `Per-profile encoder settings were not saved: ${ccModes.savedMode}/${ccModes.savedSoft}`);
+
+  const outFeedback = await midiPage.evaluate(async () => {
+    const api = window.pocketRemixStudio;
+    const out = window.__fakeMidiOutput;
+    const wasLaunched = api.state.launched;
+    api.state.launched = false; // pause frame polling during deterministic clock checks
+    try {
+      api.engine.playing = false;
+      api.midi.setSoftTakeover(false);
+      api.midi.setEncoderMode('absolute');
+      api.midi.setHardwarePreset('4');
+      api.midi.setOutput('lx25-out');
+      api.midi.setOutputChannel(3);
+      api.midi.setLedFeedback(true);
+
+      // LED feedback: pad 1 on (vocals muted), pad 2 off, knob 1 value, transport off.
+      out.sent.length = 0;
+      api.state.stems.vocals.muted = true;
+      api.state.stems.vocals.fader = 0.5;
+      api.midi.refreshFeedback(true);
+      const ledSent = out.sent.map((a) => a.slice());
+
+      out.sent.length = 0;
+      api.engine.playing = true;
+      api.midi.refreshFeedback();
+      const transportOn = out.sent.length ? out.sent[out.sent.length - 1].slice() : [];
+      api.engine.playing = false;
+      api.midi.refreshFeedback();
+      const transportOff = out.sent.length ? out.sent[out.sent.length - 1].slice() : [];
+
+      // Physical output clock: Start, ticks, Stop, then SPP + Continue from 5 s.
+      api.midi.setClockOut(true);
+      out.sent.length = 0;
+      api.midi.syncTransport({ playing: true, bpm: 120, position: 0 });
+      const started = api.midi.getSnapshot().clockRunning;
+      await new Promise((resolve) => setTimeout(resolve, 110));
+      const physicalClock = out.sent.map((a) => a.slice());
+      api.midi.syncTransport({ playing: false, bpm: 120, position: 0 });
+      const stopped = !api.midi.getSnapshot().clockRunning;
+      const stopSent = out.sent.some((a) => a.length === 1 && a[0] === 0xFC);
+      out.sent.length = 0;
+      api.midi.syncTransport({ playing: true, bpm: 120, position: 5 });
+      const sppSent = out.sent.map((a) => a.slice());
+      await new Promise((resolve) => setTimeout(resolve, 25));
+
+      // Panic while a LED note is on and the clock is running.
+      out.sent.length = 0;
+      api.midi.panic('test output panic');
+      const panicSent = out.sent.map((a) => a.slice());
+      const panicState = {
+        active: api.midi.getSnapshot().activeOutNotes,
+        clock: api.midi.getSnapshot().clockRunning
+      };
+
+      // Simulated output path records without touching the physical output.
+      api.midi.setClockOut(false);
+      api.midi.setOutput('simulated');
+      out.sent.length = 0;
+      api.midi.setLedFeedback(true);
+      api.midi.setClockOut(true);
+      api.midi.syncTransport({ playing: true, bpm: 120, position: 0 });
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      api.midi.syncTransport({ playing: false, bpm: 120, position: 0 });
+      const simOutbox = api.midi.getSnapshot().outbox.slice(-50);
+      const sim = {
+        delivered: simOutbox.filter((e) => e.simulated && e.delivered).length,
+        hasStart: simOutbox.some((e) => e.bytes[0] === 0xFA),
+        hasClock: simOutbox.some((e) => e.bytes[0] === 0xF8),
+        hasStop: simOutbox.some((e) => e.bytes[0] === 0xFC),
+        hardwareUntouched: out.sent.length === 0
+      };
+      api.midi.setClockOut(false);
+      api.midi.setOutput('');
+      api.midi.setLedFeedback(true);
+      return {
+        ledSent, transportOn, transportOff, started, physicalClock,
+        stopped, stopSent, sppSent, panicSent, panicState, sim
+      };
+    } finally {
+      api.engine.playing = false;
+      api.state.launched = wasLaunched;
+    }
+  });
+  const hasBytes = (list, arr) => list.some((m) => m.length === arr.length && m.every((v, i) => v === arr[i]));
+  check(hasBytes(outFeedback.ledSent, [0x92, 36, 127]), 'Pad 1 LED on note was not sent to the physical output');
+  check(hasBytes(outFeedback.ledSent, [0x92, 37, 0]), 'Pad 2 LED off note was not sent');
+  check(hasBytes(outFeedback.ledSent, [0xB2, 89, 64]), 'Knob 1 LED CC feedback was not sent');
+  check(hasBytes(outFeedback.ledSent, [0xB2, 106, 0]), 'Transport play LED off was not sent');
+  check(hasBytes([outFeedback.transportOn], [0xB2, 106, 127]), `Transport play LED on was not sent: ${JSON.stringify(outFeedback.transportOn)}`);
+  check(hasBytes([outFeedback.transportOff], [0xB2, 106, 0]), `Transport play LED off was not sent: ${JSON.stringify(outFeedback.transportOff)}`);
+  check(outFeedback.started === true, 'MIDI clock did not start');
+  check(outFeedback.physicalClock.some((m) => m.length === 1 && m[0] === 0xFA), 'MIDI Start (0xFA) was not sent');
+  check(outFeedback.physicalClock.filter((m) => m.length === 1 && m[0] === 0xF8).length >= 2, 'MIDI clock ticks were not sent');
+  check(outFeedback.stopped === true && outFeedback.stopSent, 'MIDI Stop (0xFC) was not sent');
+  check(hasBytes(outFeedback.sppSent, [0xF2, 40, 0]), 'MIDI Song Position Pointer for 5 s at 120 BPM was not sent');
+  check(outFeedback.sppSent.some((m) => m.length === 1 && m[0] === 0xFB), 'MIDI Continue (0xFB) was not sent');
+  check(hasBytes(outFeedback.panicSent, [0x82, 36, 0]), 'Panic did not send Note Off for the active LED note');
+  check(hasBytes(outFeedback.panicSent, [0xB2, 123, 0]) && hasBytes(outFeedback.panicSent, [0xB2, 120, 0]), 'Panic did not send All Notes Off/All Sound Off');
+  check(hasBytes(outFeedback.panicSent, [0xB2, 64, 0]) && hasBytes(outFeedback.panicSent, [0xE2, 0, 64]), 'Panic did not reset sustain/pitch bend');
+  check(hasBytes(outFeedback.panicSent, [0xFC]), 'Panic did not stop the MIDI clock');
+  check(outFeedback.panicState.active === 0 && outFeedback.panicState.clock === false, 'Panic left output notes/clock active');
+  check(outFeedback.sim.delivered > 0 && outFeedback.sim.hasStart && outFeedback.sim.hasClock && outFeedback.sim.hasStop,
+    'Simulated output path did not record clock/transport messages');
+  check(outFeedback.sim.hardwareUntouched === true, 'Simulated output path sent to the physical output');
   if (midiErrors.length) {
     throw new Error(`Page errors during mock Web MIDI checks:\n${midiErrors.join('\n')}`);
   }
