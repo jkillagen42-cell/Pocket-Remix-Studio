@@ -10,7 +10,7 @@ GitHub Pages for a private repository needs a paid GitHub plan, so the PWA is pu
 
 ## What is published
 
-`index.html`, `manifest.webmanifest`, `sw.js`, `css/app.css`, the 18 browser modules in `js/` (everything except `js/package.json`), `icons/icon-192.png`, `icons/icon-512.png`, `icons/apple-touch-icon.png`, `README.md` (copied from `deploy/public-pwa/README.md`), `.nojekyll` and `.github/workflows/pages.yml` — 28 files.
+`index.html`, `manifest.webmanifest`, `sw.js`, `css/app.css`, the 19 browser modules in `js/` (everything except `js/package.json`), `icons/icon-192.png`, `icons/icon-512.png`, `icons/apple-touch-icon.png`, `README.md` (copied from `deploy/public-pwa/README.md`), `.nojekyll` and `.github/workflows/pages.yml` — 29 files.
 
 ## What stays private
 
@@ -52,7 +52,7 @@ From the private repository run `node scripts/sync-public-pwa.mjs public-pwa`, c
 - The page loads with title **Pocket Remix Studio**. **Launch Studio** loads the built-in Neon Nights demo and the studio UI (Stem Mixer, FX Rack, Loops, tabs) without authentication.
 - `manifest.webmanifest` loads (`application/manifest+json`) with `name` **Pocket Remix Studio**, `display: standalone`, relative `start_url: ./index.html` / `scope: ./` and the 192/512/180 icons.
 - `icons/icon-192.png`, `icons/icon-512.png` and `icons/apple-touch-icon.png` return HTTP 200 `image/png` at exactly 192×192, 512×512 and 180×180 pixels.
-- `sw.js` loads (200, `application/javascript`) with cache `pocket-remix-v11`; every one of its 24 `APP_SHELL` entries returns HTTP 200 (index.html, css/app.css, manifest, all 18 JS modules and the three icons). The registration code resolves to `/pocket-remix-studio-app/sw.js`.
+- `sw.js` loads (200, `application/javascript`) with cache `pocket-remix-v11`; every one of its 25 `APP_SHELL` entries returns HTTP 200 (index.html, css/app.css, manifest, all 19 JS modules and the three icons). The registration code resolves to `/pocket-remix-studio-app/sw.js`.
 - **Not verified:** the browser used for the inspection exposes no Service Worker API (`navigator.serviceWorker` is undefined), so service-worker registration, activation and the populated cache could not be observed there. A real Safari session on the iPhone 11 is the remaining device check — the app's Settings diagnostics will read "Service worker: supported" once it has loaded the site. The app is also fully usable online without the service worker.
 
 See [INSTALL_IPHONE.md](INSTALL_IPHONE.md) for the iPhone install steps and [README.md](../README.md) for the app overview.

@@ -31,6 +31,13 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+# Local server modules sit beside this file (the tests load main.py by path).
+import sys as _sys
+_SERVER_DIR = str(Path(__file__).resolve().parent)
+if _SERVER_DIR not in _sys.path:
+    _sys.path.insert(0, _SERVER_DIR)
+from live_input import live_router  # noqa: E402
+
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
@@ -512,6 +519,7 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["Content-Disposition", "Content-Length", "Content-Type"],
 )
+app.include_router(live_router)
 
 
 class LibraryRequest(BaseModel):

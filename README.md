@@ -17,7 +17,7 @@ The PWA is hosted for free on GitHub Pages from the separate public repository [
 5. After the first load the service worker caches the app: the demo, Instant split, FX, loops, recording, WAV export, Offline Library and saved sessions work offline, even with Airplane Mode on.
 6. For MIDI, open the **MIDI** tab → **Enable MIDI** (where Safari exposes Web MIDI) or use the built-in virtual LX25+ surface. The optional local Demucs server runs on your own PC, not the cloud; Spotify playback is optional too.
 
-Full install notes, the free hosting/publishing guide and verification limits are in [docs/INSTALL_IPHONE.md](docs/INSTALL_IPHONE.md) and [docs/PUBLIC_HOSTING.md](docs/PUBLIC_HOSTING.md). Live check (2026-12-18): the GitHub Pages site loads over HTTPS with no sign-in or other host, Launch Studio runs the demo, and the manifest, real icons and all 24 service-worker app-shell entries return 200; Safari Home Screen install and actual service-worker activation still need an on-device check.
+Full install notes, the free hosting/publishing guide and verification limits are in [docs/INSTALL_IPHONE.md](docs/INSTALL_IPHONE.md) and [docs/PUBLIC_HOSTING.md](docs/PUBLIC_HOSTING.md). Live check (2026-12-18): the GitHub Pages site loads over HTTPS with no sign-in or other host, Launch Studio runs the demo, and the manifest, real icons and all 25 service-worker app-shell entries return 200; Safari Home Screen install and actual service-worker activation still need an on-device check.
 
 Portrait and landscape both work, including the six-tab bar (Remix, MIDI, Music, Spotify, Sessions, Guide).
 
@@ -73,6 +73,7 @@ Connect a Nektar **Impact LX25+** over USB (Pad Map 1; hardware Presets 1/4/5 ar
 - **Stem cache management & cleanup** (Music → Stem cache): offline audio and server cached stems are listed per song by content hash, with offline/server/total sizes, reference warnings for saved sessions, live-project songs and the loaded track, per-song **Delete** and **Clear all cached stems**. Deleting never touches original files or rewrites session/project `stemCache` hash links; the server cache is cleared only when online, and queued jobs are kept.
 - **Music library & cache search and filters**: search fields above the Offline Library, Server Music Library and Stem cache filter rows by song name, filename/path or hash prefix. The Stem cache panel adds **All**, **Offline only**, **Server only**, **Both** and **Referenced** filter chips plus a **Largest first** sort toggle; filters combine with the search and are view-only, leaving cache totals, deletions and saved hash links unchanged.
 - **Local Demucs server (optional)**: neural four-stem separation with Meta's open-source `htdemucs` on your Windows/Linux PC, RTX 3060 Ti or RTX 2070. Queue upcoming files; the server caches by content hash so re-import is instant.
+- **Live audio input (prototype)**: Music → **Live audio input engine** routes a 220 Hz test tone, an iPhone microphone/USB interface (`getUserMedia`) or a 16-bit stereo WebSocket stream from the optional PC server into the existing mixer, FX, master EQ, limiter and recording. The PC server also lists optional WASAPI loopback (PyAudioWPatch) and PulseAudio/PipeWire monitor sources; `server/bench_live.py` benchmarks live Demucs RTF/VRAM on your own PC. iPhone/Spotify/GPU limits and sources are in [docs/LIVE_INPUT_RESEARCH.md](docs/LIVE_INPUT_RESEARCH.md).
 - **Spotify (official playback only)**: PKCE login with your own free Client ID, playlist/liked/search browsing, official playback control, device selection and optional in-browser Web Playback SDK. Spotify audio is **not** remixed.
 
 ## Remixing music
@@ -189,6 +190,8 @@ desktop/main.js            Electron shell: prs:// protocol, MIDI permissions, se
 desktop/preload.js         secure preload bridge
 desktop/make-ico.mjs       generates the Windows ICO and Linux PNG icons
 server/main.py             optional FastAPI + Demucs server
+server/live_input.py       live input sources, /ws/live PCM stream, optional WASAPI/PipeWire capture
+server/bench_live.py       local htdemucs chunk RTF/VRAM benchmark for live four-stem use
 server/README.md           local server setup, API and troubleshooting
 docs/MIDI_GUIDE.md         LX25+ mapping, profiles, Learn, panic and desktop routing
 docs/HARDWARE_COMPATIBILITY.md  target-PC, audio-stack and controller compatibility report
@@ -205,6 +208,9 @@ tests/node/midi-profiles.test.mjs  Node unit tests for MIDI routing/profiles/Lea
 tests/node/ios-bridge.test.mjs     Node unit tests for the iOS bridge/Share sheet/Core MIDI shim and packet parsing
 tests/node/cache-utils.test.mjs    Node unit tests for cache hash/reference/merge/search/filter/sort helpers
 tests/node/pwa.test.mjs            Node unit tests for manifest/icons, service-worker app shell and module cache coverage
+tests/node/live-input.test.mjs    Node unit tests for live capabilities, PCM16 decoding, hello validation and jitter scheduling
+tests/server/test_live_input.py  Python tests for live sources, stream plan, test tone and /ws/live hello/blocks
+docs/LIVE_INPUT_RESEARCH.md    live input research: iPhone, Spotify, WASAPI/Voicemeeter, PipeWire, GPU Demucs, streaming
 tests/e2e/run-e2e.mjs        headless Chromium E2E for DSP + desktop/MIDI + mocked iOS shell/Share sheet + stem-cache + PWA offline flows
 tests/server/test_server.py  Python API tests for the optional local server
 deploy/public-pwa/README.md   public PWA repository README (copied to the public repo)

@@ -28,6 +28,7 @@ export const PUBLIC_FILES = [
   'js/effects-rack.js',
   'js/ios-bridge.js',
   'js/library.js',
+  'js/live-input.js',
   'js/midi-engine.js',
   'js/midi-profiles.js',
   'js/midi-sampler.js',
