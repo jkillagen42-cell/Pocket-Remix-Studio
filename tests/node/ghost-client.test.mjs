@@ -82,7 +82,7 @@ function startServer() {
         const timer = setTimeout(() => {
           if (!res.writableEnded) res.write('event: clock\ndata: {"source":"ManualTap"}\n\n');
         }, 20);
-        req.on('close', () => clearTimeout(timer));
+        res.on('close', () => clearTimeout(timer));
         return;
       }
 

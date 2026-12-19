@@ -26,6 +26,7 @@ export const PUBLIC_FILES = [
   'js/demo-song.js',
   'js/desktop-bridge.js',
   'js/effects-rack.js',
+  'js/ghost-client.js',
   'js/ios-bridge.js',
   'js/library.js',
   'js/live-input.js',
