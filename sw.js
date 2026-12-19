@@ -18,6 +18,7 @@ const APP_SHELL = [
   './js/demo-song.js',
   './js/library.js',
   './js/live-input.js',
+  './js/ghost-client.js',
   './js/spotify.js',
   './js/server-client.js',
   './js/cache-utils.js',

@@ -39,6 +39,7 @@ import {
   isIosNative, iosGetInfo, iosSetNowPlaying, iosOnRemoteCommand, iosCanShare, iosShareBlob
 } from './ios-bridge.js';
 import { LiveInputEngine, wsUrlForServer, liveStreamUrl, fetchLiveSources, httpUrlForServer } from './live-input.js';
+import { createGhostClient, normalizeGhostBaseUrl, isLoopbackGhostUrl } from './ghost-client.js';
 
 const TARGETS = ['mix', ...STEM_KEYS];
 const TARGET_LABELS = { mix: 'Mix', vocals: 'Vocals', drums: 'Drums', bass: 'Bass', other: 'Other' };
@@ -6917,6 +6918,9 @@ if (typeof window !== 'undefined') {
       get midiSnapshot() { return midiSnapshot; },
       get liveInput() { return liveInput; },
       get project() { return liveProject; },
+      createGhostClient,
+      normalizeGhostBaseUrl,
+      isLoopbackGhostUrl,
       refreshServerCache,
       clearAllCachedStems,
       deleteCacheRow,
