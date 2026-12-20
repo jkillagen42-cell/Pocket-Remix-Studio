@@ -39,6 +39,7 @@ Download the artifacts from the repository’s **GitHub Release** page (the `Rel
 
 - **Windows 11 x64:** `Pocket-Remix-Studio-Setup-<version>-x64.exe` (NSIS installer) or `Pocket-Remix-Studio-Portable-<version>-x64.exe` (portable).
 - **Linux x64 (Zorin/Ubuntu compatible):** `Pocket-Remix-Studio-<version>-x86_64.AppImage` or `Pocket-Remix-Studio-<version>-amd64.deb`.
+- **`SHA256SUMS.txt`:** SHA-256 of each asset above. A coordinating installer can check a downloaded asset against this file before running it.
 
 Double-click to install or run; no terminal is needed for normal use. Builds are unsigned, so Windows SmartScreen may warn about an unknown publisher. The desktop app serves the studio through the secure local `prs://app/index.html` protocol, enables Web MIDI, and adds the MIDI view’s desktop controls. Linux AppImage may need FUSE 2 or `--appimage-extract-and-run` depending on the distribution.
 
