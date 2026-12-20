@@ -29,7 +29,7 @@ import {
 import {
   getDesktopInfo, isDesktop, desktopServerStatus, desktopStartServer, desktopStopServer,
   desktopInstallServer, desktopOpenServerFolder, desktopOpenAudioSettings, desktopToggleFullscreen,
-  desktopOnServerLog, desktopOnServerStatus, desktopOnSetupOutput, listAudioOutputs
+  desktopOnServerLog, desktopOnServerStatus, desktopOnSetupOutput, listAudioOutputs, desktopGhostSession
 } from './desktop-bridge.js';
 import {
   $, $$, clamp, fmtTime, fmtBytes, uid, toast, downloadBlob,
@@ -39,7 +39,7 @@ import {
   isIosNative, iosGetInfo, iosSetNowPlaying, iosOnRemoteCommand, iosCanShare, iosShareBlob
 } from './ios-bridge.js';
 import { LiveInputEngine, wsUrlForServer, liveStreamUrl, fetchLiveSources, httpUrlForServer } from './live-input.js';
-import { createGhostClient, normalizeGhostBaseUrl, isLoopbackGhostUrl } from './ghost-client.js';
+import { createGhostClient, connectGhostClient, discoverGhostSession, normalizeGhostBaseUrl, isLoopbackGhostUrl } from './ghost-client.js';
 
 const TARGETS = ['mix', ...STEM_KEYS];
 const TARGET_LABELS = { mix: 'Mix', vocals: 'Vocals', drums: 'Drums', bass: 'Bass', other: 'Other' };
@@ -69,6 +69,7 @@ let spotify = null; // created after function declarations are hoisted
 let historyStack = [];
 let redoStack = [];
 let midi = null;
+let ghostClient = null;
 let midiSampler = null;
 let midiSnapshot = null;
 let liveInput = null;
@@ -6114,6 +6115,19 @@ function setupIosBridge() {
   syncIosNowPlaying(true);
 }
 
+async function connectBackstageGhost() {
+  try {
+    if (!isDesktop()) return null;
+    const session = await desktopGhostSession();
+    if (!session?.baseUrl || !session?.token) { ghostClient = null; return null; }
+    ghostClient = createGhostClient({ baseUrl: session.baseUrl, token: session.token });
+    return ghostClient;
+  } catch (_) {
+    ghostClient = null;
+    return null;
+  }
+}
+
 async function setupDesktopBridge() {
   try { desktopInfo = await getDesktopInfo(); } catch (_) { desktopInfo = null; }
   const desktop = isDesktop();
@@ -6878,6 +6892,7 @@ async function boot() {
   resizeWaveform();
   registerServiceWorker();
   setupDesktopBridge().catch((err) => console.warn('Desktop bridge setup', err));
+  connectBackstageGhost().catch(() => {});
   if (isDesktop() || isIosNative()) midi.init().catch(() => {});
 
   // OAuth redirect return
@@ -6919,6 +6934,9 @@ if (typeof window !== 'undefined') {
       get liveInput() { return liveInput; },
       get project() { return liveProject; },
       createGhostClient,
+      connectGhostClient,
+      discoverGhostSession,
+      get ghostClient() { return ghostClient; },
       normalizeGhostBaseUrl,
       isLoopbackGhostUrl,
       refreshServerCache,

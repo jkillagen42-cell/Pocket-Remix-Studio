@@ -87,6 +87,15 @@ export function desktopOnSetupOutput(handler) {
   try { return api.onSetupOutput(handler); } catch (_) { return () => {}; }
 }
 
+/**
+ * Returns the running Backstage Ghost Performer loopback session ({ baseUrl, token }) when the
+ * desktop main process finds Backstage's published session record, otherwise null.
+ */
+export async function desktopGhostSession() {
+  if (!api?.getGhostSession) return null;
+  try { return await api.getGhostSession(); } catch (_) { return null; }
+}
+
 export async function listAudioOutputs() {
   const outputs = [];
   try {

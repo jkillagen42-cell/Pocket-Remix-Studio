@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('prsDesktop', {
   openAudioSettings: () => ipcRenderer.invoke('desktop:open-audio-settings'),
   toggleFullscreen: () => ipcRenderer.invoke('desktop:toggle-fullscreen'),
   openExternal: (url) => ipcRenderer.invoke('desktop:open-external', String(url)),
+  getGhostSession: () => ipcRenderer.invoke('desktop:ghost-session'),
   onServerLog: (handler) => subscribe('desktop:server-log', handler),
   onServerStatus: (handler) => subscribe('desktop:server-status', handler),
   onSetupOutput: (handler) => subscribe('desktop:setup-output', handler)

@@ -437,6 +437,43 @@ async function openAudioSettings() {
 }
 
 /* ------------------------------------------------------------------ */
+/* Backstage Ghost Performer loopback session discovery                */
+/* ------------------------------------------------------------------ */
+function ghostSessionPath() {
+  const local = process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE || '', 'AppData', 'Local');
+  return path.join(local, 'Backstage', 'ghost', 'session.json');
+}
+
+function isLoopbackGhostUrl(raw) {
+  try {
+    const url = new URL(String(raw || '').trim());
+    return url.protocol === 'http:' && (url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '[::1]' || url.hostname === '::1');
+  } catch (_) { return false; }
+}
+
+/**
+ * Reads Backstage's published Ghost Performer session record (127.0.0.1 only) and the per-run
+ * token file it names. The token stays in the main process and is handed only to this app's
+ * renderer; nothing is sent off the machine.
+ */
+function readGhostSession() {
+  try {
+    const recordPath = process.env.PRS_GHOST_SESSION_FILE || ghostSessionPath();
+    if (!fs.existsSync(recordPath)) return null;
+    const record = JSON.parse(fs.readFileSync(recordPath, 'utf8'));
+    if (!record || typeof record !== 'object') return null;
+    if (String(record.protocol || '') !== 'ghost/v1' || !isLoopbackGhostUrl(record.baseUrl)) return null;
+    const tokenFile = typeof record.tokenFile === 'string' && record.tokenFile ? record.tokenFile : '';
+    if (!tokenFile || !fs.existsSync(tokenFile)) return null;
+    const token = fs.readFileSync(tokenFile, 'utf8').trim();
+    if (!token) return null;
+    return { baseUrl: String(record.baseUrl).replace(/\/$/, ''), token, tokenFile };
+  } catch (err) {
+    return null;
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* IPC                                                                 */
 /* ------------------------------------------------------------------ */
 function registerIpc() {
@@ -483,6 +520,7 @@ function registerIpc() {
       return { ok: false, error: err?.message || String(err) };
     }
   });
+  ipcMain.handle('desktop:ghost-session', () => readGhostSession());
 }
 
 /* ------------------------------------------------------------------ */

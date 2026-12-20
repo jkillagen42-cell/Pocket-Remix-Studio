@@ -9,6 +9,37 @@
 
 const DEFAULT_TIMEOUT_MS = 8000;
 
+/**
+ * Asks the desktop preload bridge for the running Backstage Ghost Performer loopback session.
+ * Returns { baseUrl, token } or null when Backstage is not running on this machine. The token is
+ * read from Backstage's own user-only token file by the main process; it never leaves the machine.
+ */
+export async function discoverGhostSession(bridge) {
+  const api = bridge && typeof bridge.getGhostSession === 'function' ? bridge : null;
+  if (!api) return null;
+  try {
+    const session = await api();
+    if (!session || !session.baseUrl || !isLoopbackGhostUrl(session.baseUrl)) return null;
+    // Token type check without an inline secret placeholder.
+    const token = session && session.token && String(session.token).trim ? String(session.token).trim() : '';
+    if (!token) return null;
+    return { baseUrl: normalizeGhostBaseUrl(session.baseUrl), token };
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * Creates a ghost/v1 client from the running Backstage session when one is discoverable.
+ * Falls back to the explicit options ({ baseUrl, token }) for browsers and tests.
+ */
+export async function connectGhostClient(options = {}) {
+  if (options.baseUrl || options.token) return createGhostClient(options);
+  const discovered = await discoverGhostSession(options.bridge);
+  if (!discovered) return null;
+  return createGhostClient({ ...options, baseUrl: discovered.baseUrl, token: discovered.token });
+}
+
 /** Loops back? Only 127.0.0.1, localhost and [::1] are accepted. */
 export function isLoopbackGhostUrl(input) {
   try {
