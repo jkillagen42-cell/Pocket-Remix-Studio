@@ -18,9 +18,9 @@
     "dist:linux": "node desktop/make-ico.mjs && electron-builder --linux AppImage deb --x64 --publish never"
   },
   "devDependencies": {
-    "electron": "31.7.7",
+    "electron": "42.11.16",
     "electron-builder": "25.1.8",
-    "playwright": "1.49.1",
+    "playwright": "1.55.1",
     "png-to-ico": "2.1.8"
   },
   "build": {
