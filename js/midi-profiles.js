@@ -261,6 +261,28 @@ export const MIDI_ACTIONS = Object.freeze({
   'stem.volume:drums': A('stem.volume:drums', 'Drums volume', 'Stems', { continuous: true }),
   'stem.volume:bass': A('stem.volume:bass', 'Bass volume', 'Stems', { continuous: true }),
   'stem.volume:other': A('stem.volume:other', 'Other volume', 'Stems', { continuous: true }),
+  'stem.toggleMute:guitar': A('stem.toggleMute:guitar', 'Toggle Lead guitar stem', 'Stems'),
+  'stem.toggleMute:rhythm': A('stem.toggleMute:rhythm', 'Toggle Rhythm guitar stem', 'Stems'),
+  'stem.toggleMute:keys': A('stem.toggleMute:keys', 'Toggle Keys stem', 'Stems'),
+  'stem.toggleMute:song': A('stem.toggleMute:song', 'Toggle Master mix / Backing stem', 'Stems'),
+  'stem.toggleMute:crowd': A('stem.toggleMute:crowd', 'Toggle Crowd stem', 'Stems'),
+  'stem.toggleMute:vocals_1': A('stem.toggleMute:vocals_1', 'Toggle Vocals 1 stem', 'Stems'),
+  'stem.toggleMute:vocals_2': A('stem.toggleMute:vocals_2', 'Toggle Vocals 2 stem', 'Stems'),
+  'stem.toggleMute:drums_1': A('stem.toggleMute:drums_1', 'Toggle Drums 1 stem', 'Stems'),
+  'stem.toggleMute:drums_2': A('stem.toggleMute:drums_2', 'Toggle Drums 2 stem', 'Stems'),
+  'stem.toggleMute:drums_3': A('stem.toggleMute:drums_3', 'Toggle Drums 3 stem', 'Stems'),
+  'stem.toggleMute:drums_4': A('stem.toggleMute:drums_4', 'Toggle Drums 4 stem', 'Stems'),
+  'stem.volume:guitar': A('stem.volume:guitar', 'Lead guitar volume', 'Stems', { continuous: true }),
+  'stem.volume:rhythm': A('stem.volume:rhythm', 'Rhythm guitar volume', 'Stems', { continuous: true }),
+  'stem.volume:keys': A('stem.volume:keys', 'Keys volume', 'Stems', { continuous: true }),
+  'stem.volume:song': A('stem.volume:song', 'Master mix / Backing volume', 'Stems', { continuous: true }),
+  'stem.volume:crowd': A('stem.volume:crowd', 'Crowd volume', 'Stems', { continuous: true }),
+  'stem.volume:vocals_1': A('stem.volume:vocals_1', 'Vocals 1 volume', 'Stems', { continuous: true }),
+  'stem.volume:vocals_2': A('stem.volume:vocals_2', 'Vocals 2 volume', 'Stems', { continuous: true }),
+  'stem.volume:drums_1': A('stem.volume:drums_1', 'Drums 1 volume', 'Stems', { continuous: true }),
+  'stem.volume:drums_2': A('stem.volume:drums_2', 'Drums 2 volume', 'Stems', { continuous: true }),
+  'stem.volume:drums_3': A('stem.volume:drums_3', 'Drums 3 volume', 'Stems', { continuous: true }),
+  'stem.volume:drums_4': A('stem.volume:drums_4', 'Drums 4 volume', 'Stems', { continuous: true }),
   'vocal.iso': A('vocal.iso', 'Vocal Isolate toggle', 'Stems'),
   'instrumental': A('instrumental', 'Instrumental toggle', 'Stems'),
   'reverse.toggle': A('reverse.toggle', 'Reverse playback toggle', 'Stems'),
@@ -473,6 +495,13 @@ function liveActions() {
     footswitch: 'reverse.toggle'
   };
 }
+function cloneHeroActions() {
+  return {
+    ...defaultLogicalActions(),
+    knob1: 'stem.volume:guitar', knob2: 'stem.volume:rhythm', knob3: 'stem.volume:bass', knob4: 'stem.volume:drums',
+    knob5: 'stem.volume:vocals', knob6: 'stem.volume:keys', knob7: 'stem.volume:song', knob8: 'stem.volume:other'
+  };
+}
 function samplerActions() {
   return {
     ...defaultLogicalActions(),
@@ -502,6 +531,12 @@ export function defaultMidiProfiles() {
     profile({
       id: 'lx25-sampler', name: 'LX25+ Sampler', kind: 'lx25', builtin: true,
       controllerPreset: 'auto', logicalActions: samplerActions(), overrides: {},
+      keyboardZone: { ...DEFAULT_KEYBOARD_ZONE }, programChangeSwitch: true, softTakeover: false,
+      encoderMode: 'absolute', enabled: true
+    }),
+    profile({
+      id: 'lx25-clonehero', name: 'LX25+ Clone Hero', kind: 'lx25', builtin: true,
+      controllerPreset: 'auto', logicalActions: cloneHeroActions(), overrides: {},
       keyboardZone: { ...DEFAULT_KEYBOARD_ZONE }, programChangeSwitch: true, softTakeover: false,
       encoderMode: 'absolute', enabled: true
     }),

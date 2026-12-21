@@ -1,5 +1,5 @@
 /* Pocket Remix Studio service worker: app-shell cache for offline use. */
-const CACHE = 'pocket-remix-v11';
+const CACHE = 'pocket-remix-v12';
 const OFFLINE_URL = new URL('./index.html', self.location.href).href;
 const SCOPE_URL = new URL('./', self.location.href).href;
 const APP_SHELL = [
@@ -19,6 +19,7 @@ const APP_SHELL = [
   './js/library.js',
   './js/live-input.js',
   './js/ghost-client.js',
+  './js/clone-hero-bridge.js',
   './js/spotify.js',
   './js/server-client.js',
   './js/cache-utils.js',

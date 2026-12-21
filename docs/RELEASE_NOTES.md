@@ -1,3 +1,25 @@
+# Pocket Remix Studio v2.8.0 — Release Notes
+
+This candidate adds the **Clone Hero performance bridge** for Backstage. It loads the original audio files of the Clone Hero chart that Backstage prepares on its authenticated loopback `ghost/v1` API and shows only the channels that really exist in the chart.
+
+## What’s new
+
+- **Dynamic original-stem mixer**: `js/audio-engine.js` now builds mixer channels for exactly the stem keys of the prepared chart (1 to 15 channels). Lead guitar, rhythm guitar, bass, drums, vocals, keys, backing/master mix, crowd and numbered drum/vocal channels appear only when the chart contains them. A chart with one mixed audio file shows one **Master mix** channel. Every channel has volume, mute, solo, meter, waveform and its own FX target and rack. The four-stem demo, local files, AI separation and the standalone workflow are unchanged.
+- **Bridge controller**: new pure module `js/clone-hero-bridge.js` subscribes to `ghost/v1` state and the SSE `performance` event, downloads stems with the `X-Ghost-Token` header only, loads or unloads the prepared song, applies routing guards, stores the manual latency offset and reports Pocket Remix’s own transport with `clockSource: "manual"`.
+- **Clone Hero Performance panel**: shows connection, Backstage status, current song, the real channel list, routing mode, latency compensation (`-5000..5000 ms`, saved in `localStorage` as `prs_clonehero_latency_v1`), **Sync start**, **Pause Pocket Remix** and **−50 / −10 / +10 / +50 ms** nudges. The panel states: manual synchronization only, no automatic clock and drift is not measured.
+- **Duplicate playback protection**: in **Normal Clone Hero** (default) and **Monitoring**, a loaded Clone Hero track stays paused and is muted at a dedicated track routing gain in Pocket Remix. The Play button, MIDI Play/Pause and Sync start refuse to start playback and show the routing note. Only **Live Remix Performance** lets Pocket Remix play; the note tells the user to set Clone Hero song and instrument music volumes to 0 in Clone Hero’s own settings. Pocket Remix never mutes Clone Hero.
+- **Nektar LX25+ Clone Hero profile**: a fifth built-in profile `lx25-clonehero` is appended after the original four. Knobs 1–8 control Lead guitar, Rhythm guitar, Bass, Drums, Vocals, Keys, Master mix/Backing and Other. Pads, transport, keyboard zone, wheels, footswitch and master fader keep their existing mappings. New stem actions cover guitar, rhythm, keys, song, crowd, vocals 1/2 and drums 1–4. The original `lx25-studio`, `lx25-live`, `lx25-sampler` and `universal` profiles are unchanged. The Backstage-side `Nektar-LX25-Final.json` is not touched.
+- **Offline**: the bridge is inactive without a Backstage session. The service worker app shell cache is `pocket-remix-v12` and includes the new module.
+- **Ghost client fix**: `discoverGhostSession` now calls `bridge.getGhostSession()` correctly when given the desktop preload bridge. New client calls cover `/perform/song`, `/perform/candidates`, `/perform/select`, `/perform/audio/{songId}/{stemId}`, `/perform/routing-mode` and `/perform/transport`.
+
+## Verification in this candidate build
+
+- Node tests: 47 passed (includes 12 new bridge tests).
+- Browser E2E (Playwright, local Chromium): standalone `tests/e2e/run-e2e.mjs` passed; new `tests/e2e/clone-hero-e2e.mjs` passed 9 sections against a mock `ghost/v1` server (auth, OPTIONS, SSE, 6 real stems, combined mix, routing guard, manual sync start, latency, mute/solo/FX, MIDI profile).
+- Windows x64 build: local unsigned build and GitHub Actions candidate workflow. Physical checks on the target PC (real Backstage session, real `.sng` charts, Clone Hero `currentsong.txt`, Nektar LX25+ hardware, audible output and timing) are still pending.
+
+---
+
 # Pocket Remix Studio v2.7.0 — Release Notes
 
 This release adds a native iOS Share sheet action through the shell bridge so WAV takes, WAV bounces and `.prs.json` project files open the system Share sheet directly from Sessions, while the PWA and desktop keep their existing download/export behavior.

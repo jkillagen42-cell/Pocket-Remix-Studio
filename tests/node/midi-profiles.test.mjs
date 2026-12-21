@@ -53,8 +53,8 @@ const bend = (value = 0, channel = 1) => ({ type: 'pitchbend', channel, value })
 
 test('default profiles, logical actions and settings are internally consistent', () => {
   const profiles = defaultMidiProfiles();
-  assert.equal(profiles.length, 4);
-  assert.deepEqual(profiles.map((p) => p.id), ['lx25-studio', 'lx25-live', 'lx25-sampler', 'universal']);
+  assert.equal(profiles.length, 5);
+  assert.deepEqual(profiles.map((p) => p.id), ['lx25-studio', 'lx25-live', 'lx25-sampler', 'lx25-clonehero', 'universal']);
   for (const p of profiles) {
     for (const c of LOGICAL_CONTROLS) {
       const action = p.logicalActions[c.id];
@@ -71,6 +71,25 @@ test('default profiles, logical actions and settings are internally consistent',
   const sampler = profiles.find((p) => p.id === 'lx25-sampler');
   assert.equal(sampler.logicalActions.pad1, 'sample.trigger:0');
   assert.equal(sampler.logicalActions.footswitch, 'sample.capture');
+  // The original four profiles keep their mappings; the Clone Hero profile is appended.
+  assert.equal(profiles[0].logicalActions.knob1, 'stem.volume:vocals');
+  const cloneHero = profiles.find((p) => p.id === 'lx25-clonehero');
+  assert.equal(cloneHero.name, 'LX25+ Clone Hero');
+  assert.equal(cloneHero.logicalActions.knob1, 'stem.volume:guitar');
+  assert.equal(cloneHero.logicalActions.knob2, 'stem.volume:rhythm');
+  assert.equal(cloneHero.logicalActions.knob3, 'stem.volume:bass');
+  assert.equal(cloneHero.logicalActions.knob4, 'stem.volume:drums');
+  assert.equal(cloneHero.logicalActions.knob5, 'stem.volume:vocals');
+  assert.equal(cloneHero.logicalActions.knob6, 'stem.volume:keys');
+  assert.equal(cloneHero.logicalActions.knob7, 'stem.volume:song');
+  assert.equal(cloneHero.logicalActions.knob8, 'stem.volume:other');
+  assert.equal(cloneHero.logicalActions.fader1, 'master.volume');
+  assert.equal(cloneHero.logicalActions.keyboard, 'synth.play');
+  assert.deepEqual(cloneHero.keyboardZone, { ...DEFAULT_KEYBOARD_ZONE });
+  for (const id of ['stem.volume:guitar', 'stem.volume:rhythm', 'stem.volume:keys', 'stem.volume:song', 'stem.volume:crowd', 'stem.volume:vocals_1', 'stem.volume:drums_4', 'stem.toggleMute:guitar', 'stem.toggleMute:song', 'stem.toggleMute:drums_3']) {
+    assert.ok(MIDI_ACTIONS[id], `${id} is missing`);
+    assert.equal(MIDI_ACTIONS[id].group, 'Stems');
+  }
   const settings = defaultMidiSettings();
   assert.equal(settings.version, MIDI_PROFILE_FORMAT);
   assert.equal(settings.activeProfileId, 'lx25-studio');
@@ -138,8 +157,8 @@ test('normalization clamps zones, rejects bad sources/actions and keeps defaults
   assert.equal(p.overrides.pad3, 'note:36@*');
   assert.deepEqual(normalizeKeyboardZone({ low: -50 }), { low: 0, high: 24 });
   assert.deepEqual(normalizeKeyboardZone(null), { ...DEFAULT_KEYBOARD_ZONE });
-  assert.equal(normalizeProfiles([]).length, 4);
-  assert.equal(normalizeProfiles(null).length, 4);
+  assert.equal(normalizeProfiles([]).length, 5);
+  assert.equal(normalizeProfiles(null).length, 5);
   assert.equal(normalizeMidiSettings({ channel: 16 }).channel, 16);
   assert.equal(normalizeMidiSettings({ channel: '99' }).channel, 'omni');
   assert.equal(normalizeMidiSettings({ channel: 0 }).channel, 'omni');

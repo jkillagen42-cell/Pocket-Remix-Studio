@@ -4,6 +4,17 @@ A touch-first stem remixing studio for iPhone 11, built as an installable Progre
 
 No paid APIs, accounts, subscriptions or mandatory cloud processing. The demo song, stem split, mixing, effects, recording and WAV bounce work on-device. The desktop app adds Web MIDI permission handling, a virtual LX25+ surface, performance profiles with MIDI Learn, portable project files, and one-click management of the optional local neural server. A native SwiftUI/WKWebView **iOS shell** adds AVAudioSession background playback, Files sharing for takes/exports, Now Playing/Lock Screen controls and a native Core MIDI fallback.
 
+## Clone Hero performance bridge (v2.8.0 candidate)
+
+Pocket Remix Studio 2.8.0 connects to Backstage's authenticated loopback Ghost Performer API (`ghost/v1`). Backstage identifies and prepares one Clone Hero chart; Pocket Remix loads its **real original audio files** into a dynamic mixer and shows only the channels the chart contains (lead guitar, rhythm guitar, bass, drums, vocals, keys, backing/master mix, crowd and numbered channels). A combined chart shows one **Master mix** channel; no stem is invented.
+
+- **Performance panel**: connection, Backstage status, current song, actual channel list, routing mode, latency compensation (`-5000..5000 ms`), **Sync start**, **Pause Pocket Remix** and ±10/±50 ms nudges.
+- **Manual sync only**: no Clone Hero clock API exists, so synchronization is manual. The panel says so; drift is not measured.
+- **Duplicate playback guard**: **Normal Clone Hero** (default) and **Monitoring** keep the Clone Hero track paused and muted inside Pocket Remix. Only **Live Remix Performance** lets Pocket Remix play; lower Clone Hero song/instrument music volumes in Clone Hero's own settings to avoid two audible copies.
+- **MIDI**: the fifth built-in profile **LX25+ Clone Hero** maps knobs 1–8 to Lead guitar, Rhythm guitar, Bass, Drums, Vocals, Keys, Master mix and Other. Existing profiles and hardware mappings are unchanged.
+
+See [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) for the v2.8.0 change list and [docs/TESTING.md](docs/TESTING.md) for the test commands.
+
 ## Install free on iPhone 11
 
 **Permanent HTTPS link (GitHub Pages):** <https://jkillagen42-cell.github.io/pocket-remix-studio-app/>

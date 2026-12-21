@@ -142,6 +142,8 @@ export class AudioEngine {
     this.stemAnalysers = {};
     this.pitchNodes = {};
     this.racks = {};
+    this.channelKeys = [...STEM_KEYS];
+    this.routingGuard = false;
   }
 
   on(event, cb) {
@@ -191,49 +193,22 @@ export class AudioEngine {
   _buildGraph() {
     const ctx = this.ctx;
     const impulse = createReverbImpulse(ctx);
-    for (const target of TARGETS) {
-      this.racks[target] = new EffectRack(ctx, { useWorklet: this.bitcrusherWorklet, impulse });
-      this.racks[target].setValue('reverb', 0, 0.5);
-    }
-
+    this._impulse = impulse;
     this.masterSum = ctx.createGain();
     this.masterSum.gain.value = 1;
+    this.trackBus = ctx.createGain();
+    this.trackBus.gain.value = this.routingGuard ? 0 : 1;
+    this.trackBus.connect(this.masterSum);
+    this.racks = {};
+    this.faderGains = {};
     this.pitchNodes = {};
     this.stemGains = {};
     this.stemAnalysers = {};
 
-    for (const key of STEM_KEYS) {
-      const fader = ctx.createGain();
-      fader.gain.value = 0.82;
-      this.faderGains[key] = fader;
+    for (const target of this._targets()) this._buildRack(target);
+    for (const key of this.channelKeys) this._buildChannel(key);
 
-      if (this.pitchWorklet && typeof AudioWorkletNode !== 'undefined') {
-        try {
-          const node = new AudioWorkletNode(ctx, 'pitch-shifter', {
-            numberOfInputs: 1,
-            numberOfOutputs: 1,
-            outputChannelCount: [2],
-            channelCount: 2,
-            channelCountMode: 'explicit',
-            channelInterpretation: 'speakers'
-          });
-          node.connect(fader);
-          this.pitchNodes[key] = node;
-        } catch (err) {
-          console.warn('Pitch shifter node failed', err);
-        }
-      }
-
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 512;
-      analyser.smoothingTimeConstant = 0.16;
-      fader.connect(this.racks[key].input);
-      this.racks[key].output.connect(analyser);
-      analyser.connect(this.masterSum);
-      this.stemAnalysers[key] = analyser;
-    }
-
-    this.keyLockActive = STEM_KEYS.every((k) => Boolean(this.pitchNodes[k]));
+    this.keyLockActive = this.channelKeys.every((k) => Boolean(this.pitchNodes[k]));
     this._meterBuf = new Float32Array(512);
 
     // Master chain: sum -> mix FX -> 3-band EQ -> compressor -> master -> safety -> analyser/out.
@@ -281,6 +256,105 @@ export class AudioEngine {
     this._updateRackTiming();
   }
 
+  _targets() { return ['mix', ...this.channelKeys]; }
+
+  _buildRack(target) {
+    const rack = new EffectRack(this.ctx, { useWorklet: this.bitcrusherWorklet, impulse: this._impulse });
+    rack.setValue('reverb', 0, 0.5);
+    this.racks[target] = rack;
+    return rack;
+  }
+
+  _buildChannel(key) {
+    const ctx = this.ctx;
+    const fader = ctx.createGain();
+    fader.gain.value = 0.82;
+    this.faderGains[key] = fader;
+    if (this.pitchWorklet && typeof AudioWorkletNode !== 'undefined') {
+      try {
+        const node = new AudioWorkletNode(ctx, 'pitch-shifter', {
+          numberOfInputs: 1,
+          numberOfOutputs: 1,
+          outputChannelCount: [2],
+          channelCount: 2,
+          channelCountMode: 'explicit',
+          channelInterpretation: 'speakers'
+        });
+        node.connect(fader);
+        this.pitchNodes[key] = node;
+      } catch (err) {
+        console.warn('Pitch shifter node failed', err);
+      }
+    }
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    analyser.smoothingTimeConstant = 0.16;
+    fader.connect(this.racks[key].input);
+    this.racks[key].output.connect(analyser);
+    analyser.connect(this.trackBus);
+    this.stemAnalysers[key] = analyser;
+  }
+
+  _disposeChannel(key) {
+    const safe = (node) => { try { node?.disconnect?.(); } catch (_) { /* already disconnected */ } };
+    safe(this.faderGains[key]);
+    safe(this.pitchNodes[key]);
+    safe(this.stemAnalysers[key]);
+    const rack = this.racks[key];
+    if (rack) { safe(rack.input); safe(rack.output); }
+    delete this.faderGains[key];
+    delete this.pitchNodes[key];
+    delete this.stemAnalysers[key];
+    delete this.racks[key];
+  }
+
+  /** Mutes or restores only the loaded track bus (not the sampler). */
+  setRoutingGuard(blocked) {
+    this.routingGuard = Boolean(blocked);
+    if (!this.trackBus) return;
+    if (this.ctx) this.trackBus.gain.setTargetAtTime(this.routingGuard ? 0 : 1, this.ctx.currentTime, 0.006);
+    else this.trackBus.gain.value = this.routingGuard ? 0 : 1;
+  }
+
+  /**
+   * Builds mixer channels for exactly the given keys (1 to 15 original Clone Hero stems).
+   * Call loadDynamicStems() afterwards. The four default stems are unchanged.
+   */
+  async setActiveStemKeys(keys) {
+    const clean = Array.from(new Set((Array.isArray(keys) ? keys : []).map((k) => String(k || '').trim()).filter(Boolean)));
+    if (!clean.length) throw new Error('At least one audio channel is required.');
+    this._stopAllSources(this.initialized ? this.ctx.currentTime + 0.008 : 0);
+    this.playing = false;
+    this.loaded = false;
+    this.stems = null;
+    this.reversed = null;
+    this.sources = [];
+    this.oldSources = [];
+    this.duration = 0;
+    this.pausedPos = 0;
+    this.anchorCtx = 0;
+    this.anchorPos = 0;
+    this.loop = null;
+    this.scheduled = null;
+    this.holdLoop = null;
+    if (this.initialized) {
+      const old = this.channelKeys.slice();
+      for (const key of old) this._disposeChannel(key);
+      this.channelKeys = clean;
+      for (const key of clean) {
+        this._buildRack(key);
+        this._buildChannel(key);
+      }
+      this.keyLockActive = this.channelKeys.every((k) => Boolean(this.pitchNodes[k]));
+      this._applyPitchCents();
+      this._applyNodeRates();
+      this._updateRackTiming();
+    } else {
+      this.channelKeys = clean;
+    }
+    return this.channelKeys.slice();
+  }
+
   pitchRatio() { return Math.pow(2, this.pitchSemitones / 12); }
 
   _nativeRate() {
@@ -296,13 +370,13 @@ export class AudioEngine {
   _updateRackTiming() {
     if (!this.ctx || !this.racks) return;
     const outBeat = 60 / Math.max(20, this.getEffectiveBpm());
-    for (const target of TARGETS) this.racks[target]?.updateTiming(outBeat);
+    for (const target of this._targets()) this.racks[target]?.updateTiming(outBeat);
   }
 
   _applyPitchCents() {
     if (!this.pitchNodes) return;
     const cents = this.keyLockActive ? clamp(1200 * Math.log2(this.pitchRatio() / this.tempo), -4800, 4800) : 0;
-    for (const key of STEM_KEYS) {
+    for (const key of this.channelKeys) {
       const node = this.pitchNodes[key];
       const param = node?.parameters?.get('cents');
       if (param) param.value = cents;
@@ -397,17 +471,26 @@ export class AudioEngine {
 
   async loadStems(stems, meta = {}) {
     if (!this.initialized) await this.init();
+    const isDefault = this.channelKeys.length === STEM_KEYS.length && STEM_KEYS.every((k) => this.channelKeys.includes(k));
+    if (!isDefault) await this.setActiveStemKeys(STEM_KEYS);
+    return await this.loadDynamicStems(stems, meta);
+  }
+
+  /** Loads decoded audio for the channel keys set by setActiveStemKeys(). */
+  async loadDynamicStems(stems, meta = {}) {
+    if (!this.initialized) await this.init();
     if (!stems) throw new Error('No stems were provided.');
-    for (const key of STEM_KEYS) {
+    for (const key of this.channelKeys) {
       if (!stems[key] || typeof stems[key].getChannelData !== 'function') {
         throw new Error(`Missing the ${key} stem.`);
       }
     }
     this._stopAllSources(this.ctx.currentTime + 0.008);
-    const durations = STEM_KEYS.map((k) => stems[k].duration);
+    const durations = this.channelKeys.map((k) => stems[k].duration);
     this.duration = Math.min(...durations);
     if (!(this.duration > 0.25)) throw new Error('The decoded audio is too short to remix.');
-    this.stems = { vocals: stems.vocals, drums: stems.drums, bass: stems.bass, other: stems.other };
+    this.stems = {};
+    for (const key of this.channelKeys) this.stems[key] = stems[key];
     this.reversed = null;
     this.reverse = false;
     this.playing = false;
@@ -444,7 +527,7 @@ export class AudioEngine {
     if (!this.initialized) throw new Error('The audio engine is not ready.');
     let destination;
     if (target === 'mix') destination = this.masterSum;
-    else if (STEM_KEYS.includes(target)) destination = this.pitchNodes[target] || this.faderGains[target];
+    else if (this.channelKeys.includes(target)) destination = this.pitchNodes[target] || this.faderGains[target];
     else throw new Error(`Unknown live target: ${target}`);
     if (!destination) throw new Error('The audio engine has no matching input.');
     node.connect(destination);
@@ -475,7 +558,7 @@ export class AudioEngine {
   _createSourceNodes(when, pos, loop) {
     const nodes = [];
     const rate = this._nativeRate();
-    for (const key of STEM_KEYS) {
+    for (const key of this.channelKeys) {
       const buf = this.reverse ? this._getReversed(key) : this.stems[key];
       if (!buf) continue;
       const node = this.ctx.createBufferSource();
@@ -884,7 +967,7 @@ export class AudioEngine {
     if (want) {
       // Allocate reversed buffers up front so playback does not stall mid-switch.
       this.reversed = {};
-      for (const key of STEM_KEYS) this.reversed[key] = reversedCopy(this.ctx, this.stems[key]);
+      for (const key of this.channelKeys) this.reversed[key] = reversedCopy(this.ctx, this.stems[key]);
     }
     const pos = this.playing ? this.getSourcePos() : this.pausedPos;
     const loop = this.getLoop();
@@ -914,7 +997,7 @@ export class AudioEngine {
     const loop = this.getLoop();
     const loopLen = loop ? loop.end - loop.start : 0;
     const useLoop = loopLen > 0.01;
-    const sources = STEM_KEYS.map((key) => ({
+    const sources = this.channelKeys.map((key) => ({
       key,
       buffer: this.stems[key],
       dataL: this.stems[key].getChannelData(0),
@@ -996,7 +1079,7 @@ export class AudioEngine {
   getMeters() {
     const out = { stems: {}, master: { level: 0, peakLevel: 0, rms: 0, peak: 0 }, limiterActive: false };
     if (!this.initialized || !this.masterAnalyser) return out;
-    for (const key of STEM_KEYS) {
+    for (const key of this.channelKeys) {
       const m = this._readAnalyser(this.stemAnalysers[key]);
       out.stems[key] = { level: this._level(m.rms), peakLevel: this._level(m.peak), rms: m.rms, peak: m.peak };
     }
@@ -1056,10 +1139,10 @@ export class AudioEngine {
     const offline = new AC(2, frames, sr);
     const impulse = createReverbImpulse(offline);
     const racks = {};
-    for (const target of TARGETS) racks[target] = new EffectRack(offline, { useWorklet: false, impulse });
+    for (const target of this._targets()) racks[target] = new EffectRack(offline, { useWorklet: false, impulse });
     const bounceBpm = this.bpm * nativeRate;
     const beatDur = 60 / Math.max(20, bounceBpm);
-    for (const target of TARGETS) {
+    for (const target of this._targets()) {
       const vals = this.racks[target].values;
       racks[target].setAll(vals, beatDur);
     }
@@ -1072,7 +1155,7 @@ export class AudioEngine {
       bufferCache[key] = buf;
       return buf;
     };
-    for (const key of STEM_KEYS) {
+    for (const key of this.channelKeys) {
       const gain = offline.createGain();
       gain.gain.value = this.faderGains[key]?.gain.value ?? 0;
       const buf = getBounceBuffer(key);

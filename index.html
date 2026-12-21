@@ -146,6 +146,43 @@
             <p class="fineprint" id="stemQualityNote">Instant DSP stems: fast heuristic split. For studio-grade vocals/drums/bass, connect the optional local Demucs server.</p>
           </section>
 
+          <!-- Clone Hero performance bridge -->
+          <section class="panel" id="ghostPanel" aria-label="Clone Hero performance bridge">
+            <div class="panel-title-row">
+              <div><p class="eyebrow">CLONE HERO PERFORMANCE</p><h2>Backstage bridge</h2></div>
+              <span class="badge" id="ghostConnectionBadge">OFFLINE</span>
+            </div>
+            <p class="fineprint" id="ghostStatus">Waiting for the Backstage Ghost Performer session.</p>
+            <div class="form-row"><span>Current song</span><strong id="ghostSong">No prepared Clone Hero song</strong></div>
+            <div class="form-row"><span>Original channels</span><span id="ghostChannels">None</span></div>
+            <div class="form-row">
+              <label for="ghostRoutingMode">Audio routing</label>
+              <select id="ghostRoutingMode">
+                <option value="NormalCloneHero">Normal Clone Hero (Pocket Remix paused and muted)</option>
+                <option value="LiveRemixPerformance">Live Remix Performance (Pocket Remix plays)</option>
+                <option value="Monitoring">Monitoring (Pocket Remix paused and muted)</option>
+              </select>
+            </div>
+            <p class="fineprint" id="ghostRoutingNote">Normal Clone Hero: Pocket Remix stays paused and muted. Clone Hero owns playback.</p>
+            <p class="fineprint" id="ghostNote">Manual synchronization only — no automatic clock; drift is not measured.</p>
+            <div class="button-row">
+              <button id="btnGhostSyncStart" class="primary-btn" type="button">Sync start</button>
+              <button id="btnGhostPause" class="secondary-btn" type="button">Pause Pocket Remix</button>
+            </div>
+            <div class="form-row">
+              <label for="ghostLatency">Latency compensation (ms)</label>
+              <input id="ghostLatency" type="range" min="-5000" max="5000" step="5" value="0">
+              <output id="ghostLatencyOut">0 ms</output>
+            </div>
+            <div class="button-row">
+              <button id="btnGhostNudgeMinus50" class="mini-btn" type="button">−50 ms</button>
+              <button id="btnGhostNudgeMinus10" class="mini-btn" type="button">−10 ms</button>
+              <button id="btnGhostNudgePlus10" class="mini-btn" type="button">+10 ms</button>
+              <button id="btnGhostNudgePlus50" class="mini-btn" type="button">+50 ms</button>
+            </div>
+            <p class="fineprint" id="ghostError"></p>
+          </section>
+
           <!-- Live output bar -->
           <section class="panel record-bar">
             <button id="btnRecord" class="record-btn" type="button"><span class="rec-dot"></span><span id="recordLabel">Record live remix</span></button>

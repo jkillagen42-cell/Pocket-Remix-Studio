@@ -73,6 +73,7 @@ function check(condition, message) {
 const { server, baseUrl } = await startServer();
 const browser = await chromium.launch({
   headless: true,
+  executablePath: process.env.PRS_CHROMIUM_PATH || undefined,
   args: ['--autoplay-policy=no-user-gesture-required', '--no-sandbox', '--disable-dev-shm-usage']
 });
 
@@ -219,7 +220,7 @@ try {
   check(midiDom.transport === 6, `Expected 6 transport buttons, got ${midiDom.transport}`);
   check(midiDom.mappings === 29, `Expected 29 mapping rows, got ${midiDom.mappings}`);
   check(midiDom.learnButtons === 29, `Expected 29 Learn buttons, got ${midiDom.learnButtons}`);
-  check(midiDom.profileOptions === 4, `Expected 4 built-in profiles, got ${midiDom.profileOptions}`);
+  check(midiDom.profileOptions === 5, `Expected 5 built-in profiles, got ${midiDom.profileOptions}`);
   check(midiDom.encoderModeOptions === 4, `Expected 4 knob encoder modes, got ${midiDom.encoderModeOptions}`);
   check(midiDom.softTakeoverControl, 'Soft takeover checkbox is missing');
   check(midiDom.outputSelect, 'MIDI output selector is missing');

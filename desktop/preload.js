@@ -21,7 +21,7 @@ contextBridge.exposeInMainWorld('prsDesktop', {
     desktop: true,
     platform: process.platform,
     arch: process.arch,
-    appVersion: '2.7.0',
+    appVersion: '2.8.0',
     versions: {
       electron: process.versions.electron,
       chrome: process.versions.chrome,

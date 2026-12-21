@@ -40,6 +40,7 @@ import {
 } from './ios-bridge.js';
 import { LiveInputEngine, wsUrlForServer, liveStreamUrl, fetchLiveSources, httpUrlForServer } from './live-input.js';
 import { createGhostClient, connectGhostClient, discoverGhostSession, normalizeGhostBaseUrl, isLoopbackGhostUrl } from './ghost-client.js';
+import { CloneHeroBridge, channelStyle, MANUAL_SYNC_NOTE, LATENCY_MIN_MS, LATENCY_MAX_MS } from './clone-hero-bridge.js';
 
 const TARGETS = ['mix', ...STEM_KEYS];
 const TARGET_LABELS = { mix: 'Mix', vocals: 'Vocals', drums: 'Drums', bass: 'Bass', other: 'Other' };
@@ -70,6 +71,7 @@ let historyStack = [];
 let redoStack = [];
 let midi = null;
 let ghostClient = null;
+let cloneHeroBridge = null;
 let midiSampler = null;
 let midiSnapshot = null;
 let liveInput = null;
@@ -140,9 +142,9 @@ const PAD_PALETTES = {
   samples: ['#2ee6b6', '#39d5f2', '#4d8bff', '#a07bff', '#ff4d8d', '#ff7b54', '#ffb020', '#f1f5ff']
 };
 
-function defaultStemState() {
+function defaultStemState(keys = STEM_KEYS) {
   const s = {};
-  for (const key of STEM_KEYS) s[key] = { fader: 0.82, muted: false, solo: false };
+  for (const key of keys) s[key] = { fader: 0.82, muted: false, solo: false };
   return s;
 }
 function blankRacks() {
@@ -199,8 +201,10 @@ function savePadConfigs() {
 }
 function normalizeRacks(values) {
   const out = blankRacks();
+  for (const key of channelKeys()) if (!out[key]) out[key] = defaultRackValues();
   if (values && typeof values === 'object') {
-    for (const target of TARGETS) {
+    for (const target of mixTargets()) {
+      if (!out[target]) out[target] = defaultRackValues();
       for (const id of EFFECT_IDS) {
         out[target][id] = clamp(Number(values?.[target]?.[id]) || 0, 0, 1);
       }
@@ -253,6 +257,8 @@ const state = {
   serverUrl: '',
   splitMode: 'instant',
   stems: defaultStemState(),
+  channelKeys: [...STEM_KEYS],
+  channelMeta: {},
   masterVolume: 0.85,
   eq: { low: 0, mid: 0, high: 0 },
   racks: blankRacks(),
@@ -321,10 +327,20 @@ function bindDom() {
 
 function tick(ms = 0) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
+function channelKeys() {
+  return Array.isArray(state.channelKeys) && state.channelKeys.length ? state.channelKeys : STEM_KEYS;
+}
+function channelMeta(key) {
+  const extra = state.channelMeta && state.channelMeta[key];
+  if (extra) return { ...(STEM_META[key] || channelStyle(key, extra.name || key)), ...extra };
+  return STEM_META[key] || channelStyle(key, key);
+}
+function mixTargets() { return ['mix', ...channelKeys()]; }
+
 function effectiveStemGain(key) {
   const st = state.stems[key];
   if (!st) return 0;
-  const anySolo = STEM_KEYS.some((k) => state.stems[k].solo);
+  const anySolo = channelKeys().some((k) => state.stems[k]?.solo);
   const audible = anySolo ? st.solo && !st.muted : !st.muted;
   return audible ? st.fader : 0;
 }
@@ -374,8 +390,8 @@ function applyMixerToEngine() {
   engine.setPitch(clamp(state.pitchSemitones, -12, 12));
   engine.setMasterVolume(state.masterVolume);
   engine.setMasterEq(state.eq.low, state.eq.mid, state.eq.high);
-  for (const key of STEM_KEYS) engine.setStemGain(key, effectiveStemGain(key));
-  for (const target of TARGETS) {
+  for (const key of channelKeys()) engine.setStemGain(key, effectiveStemGain(key));
+  for (const target of mixTargets()) {
     for (const id of EFFECT_IDS) engine.setRackValue(target, id, state.racks[target]?.[id] ?? 0);
   }
 }
@@ -459,10 +475,12 @@ function setupVerticalFader(el, opts) {
 const stemFaders = {};
 let masterFaderControl = null;
 
-function buildChannelStrips() {
+function buildStemStrips() {
+  if (!dom.channelStrips) return;
   dom.channelStrips.innerHTML = '';
-  for (const key of STEM_KEYS) {
-    const meta = STEM_META[key];
+  for (const key of Object.keys(stemFaders)) delete stemFaders[key];
+  for (const key of channelKeys()) {
+    const meta = channelMeta(key);
     const strip = document.createElement('div');
     strip.className = 'strip';
     strip.dataset.stem = key;
@@ -492,6 +510,10 @@ function buildChannelStrips() {
       resetPct: 0.82
     });
   }
+}
+
+function buildChannelStrips() {
+  buildStemStrips();
   masterFaderControl = setupVerticalFader(dom.masterFader, {
     getPct: () => state.masterVolume,
     setPct: (pct) => {
@@ -527,7 +549,7 @@ function applyStemState(key) {
 }
 
 function applyAllStemState() {
-  for (const key of STEM_KEYS) applyStemState(key);
+  for (const key of channelKeys()) applyStemState(key);
   state.waveDirty = true;
 }
 
@@ -542,10 +564,11 @@ function toggleStemFlag(key, flag) {
 }
 
 function toggleIso(mode) {
+  if (!state.stems.vocals) { toast('This chart has no vocals channel.', '', 2200); return; }
   pushHistory();
   if (state.isoMode === mode) {
     if (state.isoSnapshot) {
-      for (const key of STEM_KEYS) {
+      for (const key of channelKeys()) {
         state.stems[key].muted = state.isoSnapshot[key].muted;
         state.stems[key].solo = state.isoSnapshot[key].solo;
       }
@@ -555,13 +578,13 @@ function toggleIso(mode) {
   } else {
     if (!state.isoSnapshot) {
       state.isoSnapshot = {};
-      for (const key of STEM_KEYS) state.isoSnapshot[key] = { muted: state.stems[key].muted, solo: state.stems[key].solo };
+      for (const key of channelKeys()) state.isoSnapshot[key] = { muted: state.stems[key].muted, solo: state.stems[key].solo };
     }
-    for (const key of STEM_KEYS) {
+    for (const key of channelKeys()) {
       state.stems[key].muted = state.isoSnapshot[key].muted;
       state.stems[key].solo = state.isoSnapshot[key].solo;
     }
-    for (const key of STEM_KEYS) { state.stems[key].solo = false; state.stems[key].muted = false; }
+    for (const key of channelKeys()) { state.stems[key].solo = false; state.stems[key].muted = false; }
     if (mode === 'vocal') state.stems.vocals.solo = true;
     else state.stems.vocals.muted = true;
     state.isoMode = mode;
@@ -574,7 +597,7 @@ function toggleIso(mode) {
 
 function syncMixerControlsToState() {
   if (!dom.channelStrips || !dom.masterFader) return;
-  for (const key of STEM_KEYS) {
+  for (const key of channelKeys()) {
     const strip = dom.channelStrips.querySelector(`.strip[data-stem="${key}"]`);
     if (strip) {
       const faderEl = strip.querySelector('.vfader');
@@ -587,6 +610,7 @@ function syncMixerControlsToState() {
   dom.eqLow.value = String(state.eq.low); dom.eqLowOut.textContent = signed(state.eq.low);
   dom.eqMid.value = String(state.eq.mid); dom.eqMidOut.textContent = signed(state.eq.mid);
   dom.eqHigh.value = String(state.eq.high); dom.eqHighOut.textContent = signed(state.eq.high);
+  buildFxTargetButtons();
   dom.tempoSlider.value = String(state.tempoPercent);
   dom.pitchSlider.value = String(state.pitchSemitones);
   dom.tempoOut.textContent = `${state.tempoPercent - 100 >= 0 ? '+' : ''}${Math.round(state.tempoPercent - 100)}%`;
@@ -715,6 +739,19 @@ function renderFxGrid() {
   }
 }
 
+function buildFxTargetButtons() {
+  if (!dom.fxTargets) return;
+  dom.fxTargets.innerHTML = '';
+  for (const target of mixTargets()) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'fx-target-btn' + (target === state.activeTarget ? ' active' : '');
+    btn.dataset.target = target;
+    btn.textContent = target === 'mix' ? 'Mix' : (channelMeta(target).name || TARGET_LABELS[target] || target);
+    dom.fxTargets.appendChild(btn);
+  }
+}
+
 function setFxAmount(target, effect, amount, { history = false } = {}) {
   if (!state.racks[target] || !(effect in state.racks[target])) return;
   if (history) pushHistory();
@@ -770,8 +807,8 @@ function applySelectedFxPreset() {
   pushHistory();
   state.racks = normalizeRacks(preset.values);
   if (midi) midi.resetContinuous();
-  for (const target of TARGETS) {
-    for (const fx of EFFECT_IDS) if (engine.initialized) engine.setRackValue(target, fx, state.racks[target][fx]);
+  for (const target of mixTargets()) {
+    for (const fx of EFFECT_IDS) if (engine.initialized) engine.setRackValue(target, fx, state.racks[target]?.[fx] ?? 0);
   }
   state.fxPresetId = id;
   renderFxGrid();
@@ -815,7 +852,7 @@ function clearCurrentTargetFx() {
   }
   if (midi) midi.resetContinuous();
   renderFxGrid();
-  toast(`Cleared ${TARGET_LABELS[target]} effects`);
+  toast(`Cleared ${channelMeta(target).name || TARGET_LABELS[target] || target} effects`);
 }
 
 /* ------------------------------------------------------------------ */
@@ -846,7 +883,8 @@ function updateQualityNote() {
   if (!dom.stemQualityNote) return;
   const type = state.currentTrack?.sourceType || 'none';
   let base;
-  if (type === 'demo') base = 'Original synthesized demo stems — every remix feature is live.';
+  if (state.currentTrack?.origin === 'clonehero' || type === 'original') base = 'Original Clone Hero chart stems from Backstage. Only channels present in the chart are shown; a combined chart is one Master mix channel.';
+  else if (type === 'demo') base = 'Original synthesized demo stems — every remix feature is live.';
   else if (type === 'ai') base = 'Neural 4-stem separation from your local Demucs server (htdemucs). Quality depends on the mix.';
   else if (type === 'instant') base = 'Instant DSP stems: a fast heuristic split using center, band and transient cues. Expect bleed; use the local Demucs server for studio-grade isolation.';
   else base = 'Load audio from Music to start remixing.';
@@ -901,6 +939,8 @@ function refreshTrackUI() {
   dom.trackBadge.className = 'badge';
   if (!tr) {
     dom.trackBadge.textContent = 'DEMO';
+  } else if (tr.origin === 'clonehero') {
+    dom.trackBadge.textContent = 'CLONE HERO'; dom.trackBadge.classList.add('strong');
   } else if (type === 'demo') {
     dom.trackBadge.textContent = 'DEMO'; dom.trackBadge.classList.add('demo');
   } else if (type === 'ai') {
@@ -910,7 +950,7 @@ function refreshTrackUI() {
   }
   dom.waveEmpty.hidden = Boolean(engine.loaded);
   dom.trackDot.classList.remove('busy');
-  if (!tr || type === 'demo') {
+  if (!tr || type === 'demo' || tr.origin === 'clonehero') {
     dom.stemSourceBadge.textContent = 'ORIGINAL STEMS';
     dom.stemSourceBadge.className = 'badge strong';
   } else if (type === 'ai') {
@@ -1356,8 +1396,9 @@ function closePadEditor() {
 /* ------------------------------------------------------------------ */
 function computePeaks(stems, cols = 900) {
   const peaks = {};
-  for (const key of STEM_KEYS) {
+  for (const key of Object.keys(stems || {})) {
     const buf = stems[key];
+    if (!buf || typeof buf.getChannelData !== 'function') continue;
     const dataL = buf.getChannelData(0);
     const dataR = buf.getChannelData(Math.min(1, buf.numberOfChannels - 1));
     const len = dataL.length;
@@ -1426,17 +1467,17 @@ function drawStaticWaveform() {
   sctx.fillStyle = 'rgba(255,255,255,0.06)';
   sctx.fillRect(0, cy - 0.5, W, 1);
 
-  const order = ['other', 'bass', 'drums', 'vocals'];
+  const order = channelKeys().slice().reverse();
   sctx.globalCompositeOperation = 'lighter';
   for (const key of order) {
     const arr = state.wavePeaks.peaks[key];
     if (!arr) continue;
-    const meta = STEM_META[key];
+    const meta = channelMeta(key);
     const eff = effectiveStemGain(key);
     const muted = eff <= 0.0001;
     const fade = muted ? 0.22 : 0.58;
-    const shape = muted ? Math.max(0.16, state.stems[key].fader * 0.4) : eff;
-    sctx.fillStyle = meta.color;
+    const shape = muted ? Math.max(0.16, (state.stems[key]?.fader ?? 0.82) * 0.4) : eff;
+    sctx.fillStyle = meta.color || '#39d5f2';
     sctx.globalAlpha = fade;
     const barW = Math.max(1, (W / state.wavePeaks.cols) * 0.9);
     for (let col = 0; col < state.wavePeaks.cols; col++) {
@@ -1510,7 +1551,7 @@ function updateMeterElements(meters) {
     else meterPeaks[key] = Math.max(0, meterPeaks[key] - 0.0035);
     peakEl.style.bottom = `${clamp(meterPeaks[key], 0, 1) * 100}%`;
   };
-  for (const key of STEM_KEYS) {
+  for (const key of channelKeys()) {
     const meter = dom.channelStrips.querySelector(`.meter[data-meter="stem:${key}"]`);
     if (meter) setMeter(meter.querySelector('.meter-fill'), meter.querySelector('.meter-peak'), meters.stems[key]?.level ?? 0, key);
   }
@@ -2409,8 +2450,17 @@ function normalizePadConfigsForState(configs) {
 }
 
 async function activateLoadedStems(stems, grid, trackInfo) {
+  // A prepared Clone Hero song owns the deck; never let the auto-loaded demo replace it.
+  if (trackInfo.origin === 'demo' && cloneHeroBridge && (cloneHeroBridge.loading || cloneHeroBridge.song)) {
+    hideProcessing();
+    return;
+  }
   const sourceType = trackInfo.sourceType || 'instant';
   await engine.loadStems(stems, { bpm: grid.bpm, beatOffset: grid.beatOffset || grid.offset || 0 });
+  if (cloneHeroBridge) cloneHeroBridge.loadedSongId = null;
+  engine.setRoutingGuard(false);
+  state.channelKeys = [...STEM_KEYS];
+  state.channelMeta = {};
   state.bpm = engine.bpm;
   state.beatOffset = engine.beatOffset;
   state.duration = engine.duration;
@@ -2444,10 +2494,11 @@ async function activateLoadedStems(stems, grid, trackInfo) {
     engine.setPitch(0);
     engine.setMasterVolume(def.masterVolume);
     engine.setMasterEq(0, 0, 0);
-    for (const key of STEM_KEYS) engine.setStemGain(key, effectiveStemGain(key));
-    for (const target of TARGETS) for (const id of EFFECT_IDS) engine.setRackValue(target, id, 0);
+    for (const key of channelKeys()) engine.setStemGain(key, effectiveStemGain(key));
+    for (const target of mixTargets()) for (const id of EFFECT_IDS) engine.setRackValue(target, id, 0);
   }
   state.padConfigs = normalizePadConfigsForState(state.padConfigs);
+  buildStemStrips();
   renderFxGrid();
   renderPads();
   syncMixerControlsToState();
@@ -2907,7 +2958,7 @@ async function applySessionState(session) {
     return Number.isFinite(v) && v >= 0 && v <= engine.duration ? v : null;
   });
   state.activeBank = BANKS.includes(session.activeBank) ? session.activeBank : 'loops';
-  state.activeTarget = TARGETS.includes(session.activeTarget) ? session.activeTarget : 'mix';
+  state.activeTarget = mixTargets().includes(session.activeTarget) ? session.activeTarget : 'mix';
   state.isoMode = null; state.isoSnapshot = null;
   state.activeLoopPad = null; state.loopEditMode = false; state.loopIn = null; state.loopOut = null;
   state.sampleCaptureMode = false;
@@ -3077,7 +3128,7 @@ function normalizeProjectScene(input, index = 0) {
     cues: normalizeProjectCues(raw.cues),
     pads: normalizePadConfigsForState(raw.pads),
     activeBank: BANKS.includes(raw.activeBank) ? raw.activeBank : 'loops',
-    activeTarget: TARGETS.includes(raw.activeTarget) ? raw.activeTarget : 'mix'
+    activeTarget: mixTargets().includes(raw.activeTarget) ? raw.activeTarget : 'mix'
   };
 }
 
@@ -3104,7 +3155,7 @@ function normalizeProjectSong(input, index = 0) {
     cues: normalizeProjectCues(raw.cues),
     pads: normalizePadConfigsForState(raw.pads),
     activeBank: BANKS.includes(raw.activeBank) ? raw.activeBank : 'loops',
-    activeTarget: TARGETS.includes(raw.activeTarget) ? raw.activeTarget : 'mix',
+    activeTarget: mixTargets().includes(raw.activeTarget) ? raw.activeTarget : 'mix',
     scenes,
     activeScene
   };
@@ -3715,7 +3766,7 @@ async function applyProjectMixToCurrentTrack(project) {
   state.padConfigs = normalizePadConfigsForState(project.pads);
   savePadConfigs();
   state.activeBank = BANKS.includes(project.activeBank) ? project.activeBank : 'loops';
-  state.activeTarget = TARGETS.includes(project.activeTarget) ? project.activeTarget : 'mix';
+  state.activeTarget = mixTargets().includes(project.activeTarget) ? project.activeTarget : 'mix';
   state.cues = Array(8).fill(null).map((_, i) => {
     const v = project.cues?.[i];
     return Number.isFinite(v) && v >= 0 && v <= engine.duration ? v : null;
@@ -5315,7 +5366,7 @@ async function dispatchMidiAction(action, value, payload) {
 
   if (action.startsWith('stem.toggleMute:')) {
     const key = action.split(':')[1];
-    if (!STEM_KEYS.includes(key)) return;
+    if (!channelKeys().includes(key)) return;
     if (!loaded) { toast('Load a track first.', '', 1800); return; }
     pushHistory();
     state.stems[key].muted = !state.stems[key].muted;
@@ -5323,12 +5374,12 @@ async function dispatchMidiAction(action, value, payload) {
     state.isoSnapshot = null;
     applyAllStemState();
     refreshPadStates();
-    toast(`${STEM_META[key].name} ${state.stems[key].muted ? 'muted' : 'unmuted'}`, '', 1200);
+    toast(`${channelMeta(key).name} ${state.stems[key].muted ? 'muted' : 'unmuted'}`, '', 1200);
     return;
   }
   if (action.startsWith('stem.volume:')) {
     const key = action.split(':')[1];
-    if (!STEM_KEYS.includes(key)) return;
+    if (!channelKeys().includes(key)) return;
     pushHistoryGesture(`midi:${action}`);
     state.stems[key].fader = v;
     applyStemState(key);
@@ -5489,6 +5540,7 @@ async function dispatchMidiAction(action, value, payload) {
       try { await engine.init(); await engine.ensureRunning(); } catch (err) { toast(err.message || 'Audio could not start.', 'error', 4200); return; }
     }
     if (!engine.loaded) { toast('Load a track first.', '', 1800); return; }
+    if (!engine.playing && blockCloneHeroPlayback()) return;
     if (engine.playing) engine.pause(); else await engine.play();
     refreshTransportUI();
     return;
@@ -6064,6 +6116,7 @@ async function handleIosRemoteCommand(command, value = 0) {
       try { await engine.init(); } catch (_) { return false; }
     }
     if (!engine.loaded) return false;
+    if (!engine.playing && cloneHeroPlaybackBlocked()) return false;
     try { await engine.ensureRunning(); } catch (_) { /* engine.play reports below */ }
     if (!engine.playing) await engine.play();
     refreshTransportUI();
@@ -6115,15 +6168,206 @@ function setupIosBridge() {
   syncIosNowPlaying(true);
 }
 
+function cloneHeroPlaybackBlocked() {
+  return Boolean(cloneHeroBridge && cloneHeroBridge.playbackBlocked);
+}
+
+function blockCloneHeroPlayback() {
+  if (!cloneHeroPlaybackBlocked()) return false;
+  toast(cloneHeroBridge.snapshot.routingNote, '', 4200);
+  return true;
+}
+
+const EMPTY_GHOST_UI = {
+  connected: false, channels: [], loadedSongId: null, routingMode: 'NormalCloneHero', routingLabel: 'Normal Clone Hero',
+  routingNote: 'Normal Clone Hero: Pocket Remix stays paused and muted. Clone Hero owns playback.',
+  manualNote: MANUAL_SYNC_NOTE, latencyOffsetMs: 0, syncStatus: 'WaitingForSong', note: '', error: '', loading: false, song: null
+};
+
+function renderCloneHeroUI(snapshot) {
+  const s = snapshot || EMPTY_GHOST_UI;
+  if (dom.ghostConnectionBadge) {
+    dom.ghostConnectionBadge.textContent = s.connected ? 'CONNECTED' : 'OFFLINE';
+    dom.ghostConnectionBadge.classList.toggle('strong', Boolean(s.connected));
+  }
+  if (dom.ghostStatus) {
+    dom.ghostStatus.textContent = s.connected
+      ? `Backstage status: ${s.syncStatus || 'Unknown'} · ${s.loading ? 'Loading original stems…' : (s.note || 'Ready for manual synchronization.')}`
+      : (s.error || 'Backstage session not found. Start Backstage with the loopback Ghost Performer API.');
+  }
+  if (dom.ghostSong) {
+    dom.ghostSong.textContent = s.song
+      ? `${s.song.title || 'Clone Hero chart'}${s.song.artist ? ' — ' + s.song.artist : ''}`
+      : 'No prepared Clone Hero song';
+  }
+  if (dom.ghostChannels) {
+    dom.ghostChannels.textContent = s.channels && s.channels.length
+      ? s.channels.map((c) => c.label || c.name || c.key).join(', ')
+      : 'None';
+  }
+  if (dom.ghostRoutingMode && typeof document !== 'undefined' && document.activeElement !== dom.ghostRoutingMode) {
+    dom.ghostRoutingMode.value = s.routingMode || 'NormalCloneHero';
+  }
+  if (dom.ghostRoutingNote) dom.ghostRoutingNote.textContent = s.routingNote || '';
+  if (dom.ghostNote) dom.ghostNote.textContent = s.manualNote || MANUAL_SYNC_NOTE;
+  if (dom.ghostLatency) {
+    const v = Math.max(LATENCY_MIN_MS, Math.min(LATENCY_MAX_MS, Number(s.latencyOffsetMs) || 0));
+    if (typeof document !== 'undefined' && document.activeElement !== dom.ghostLatency) dom.ghostLatency.value = String(v);
+    if (dom.ghostLatencyOut) dom.ghostLatencyOut.textContent = `${v > 0 ? '+' : ''}${v} ms`;
+  }
+  if (dom.ghostError) dom.ghostError.textContent = s.error || '';
+  if (dom.btnGhostSyncStart) dom.btnGhostSyncStart.disabled = !(s.loadedSongId && s.routingMode === 'LiveRemixPerformance');
+}
+
+async function loadCloneHeroSong(channels, buffers, meta) {
+  if (!engine.initialized) await engine.init();
+  await engine.ensureRunning();
+  const keys = channels.map((c) => c.key);
+  await engine.setActiveStemKeys(keys);
+  await engine.loadDynamicStems(buffers, { bpm: 100, beatOffset: 0 });
+  state.channelKeys = keys.slice();
+  state.channelMeta = {};
+  for (const ch of channels) {
+    state.channelMeta[ch.key] = { name: ch.name || ch.label || ch.key, short: ch.short || '', color: ch.color || '#39d5f2' };
+  }
+  state.bpm = engine.bpm;
+  state.beatOffset = engine.beatOffset;
+  state.duration = engine.duration;
+  state.currentTrack = {
+    name: meta.title, origin: 'clonehero', sourceType: 'original', artist: meta.artist || '',
+    songId: meta.songId, isCombinedMix: Boolean(meta.isCombinedMix),
+    duration: engine.duration, bpm: engine.bpm, beatOffset: engine.beatOffset
+  };
+  const def = defaultMixSnapshot();
+  state.stems = defaultStemState(keys);
+  state.masterVolume = def.masterVolume;
+  state.eq = def.eq;
+  const racks = { ...def.racks };
+  for (const key of keys) if (!racks[key]) racks[key] = defaultRackValues();
+  state.racks = racks;
+  state.tempoPercent = def.tempoPercent;
+  state.pitchSemitones = def.pitchSemitones;
+  state.isoMode = null; state.isoSnapshot = null;
+  state.activeLoopPad = null; state.loopEditMode = false; state.loopIn = null; state.loopOut = null;
+  state.cues = Array(8).fill(null);
+  state.samples = Array(8).fill(null);
+  state.sampleCaptureMode = false;
+  state.activeTarget = 'mix';
+  state.activeBank = 'loops';
+  state.padEditMode = false;
+  state.padEditContext = null;
+  historyStack = [];
+  redoStack = [];
+  historyGesture = { key: '', time: 0 };
+  updateUndoButton();
+  if (midi) midi.resetContinuous();
+  if (midiSampler) midiSampler.releaseAll();
+  if (engine.initialized) {
+    engine.setTempo(1);
+    engine.setPitch(0);
+    engine.setMasterVolume(def.masterVolume);
+    engine.setMasterEq(0, 0, 0);
+    for (const key of keys) engine.setStemGain(key, effectiveStemGain(key));
+    for (const target of mixTargets()) for (const id of EFFECT_IDS) engine.setRackValue(target, id, 0);
+  }
+  state.padConfigs = normalizePadConfigsForState(state.padConfigs);
+  buildStemStrips();
+  renderFxGrid();
+  renderPads();
+  syncMixerControlsToState();
+  refreshTrackUI();
+  refreshBpmUI();
+  refreshTransportUI();
+  updateLoopUI();
+  state.waveDirty = true;
+  if (!waveState.w) resizeWaveform();
+  state.wavePeaks = computePeaks(engine.stems, 900);
+  state.waveDirty = true;
+  lastTimeSecond = -1;
+}
+
+async function unloadCloneHeroSong() {
+  try { engine.pause(); } catch (_) { /* ignore */ }
+  if (engine.initialized) {
+    try { await engine.setActiveStemKeys(STEM_KEYS); } catch (_) { /* ignore */ }
+  }
+  state.channelKeys = [...STEM_KEYS];
+  state.channelMeta = {};
+  state.stems = defaultStemState();
+  state.racks = blankRacks();
+  state.currentTrack = null;
+  state.duration = 0;
+  historyStack = [];
+  redoStack = [];
+  updateUndoButton();
+  buildStemStrips();
+  syncMixerControlsToState();
+  refreshTrackUI();
+  refreshTransportUI();
+}
+
+function setupCloneHeroBridge(client) {
+  if (cloneHeroBridge) cloneHeroBridge.disconnect();
+  cloneHeroBridge = new CloneHeroBridge({
+    client,
+    engine,
+    decodeStem: async (arrayBuffer, mimeType) => {
+      if (!engine.initialized) await engine.init();
+      return await decodeAudioArrayBuffer(arrayBuffer, engine.ctx);
+    },
+    loadSong: loadCloneHeroSong,
+    unloadSong: unloadCloneHeroSong,
+    getTransport: () => ({
+      songId: cloneHeroBridge?.song?.songId || null,
+      isPlaying: Boolean(engine.playing),
+      ended: Boolean(engine.loaded && !engine.playing && engine.getSourcePos() >= engine.duration - 0.01),
+      positionMs: engine.loaded && engine.initialized ? engine.getSourcePos() * 1000 : 0,
+      durationMs: engine.loaded ? engine.duration * 1000 : 0
+    }),
+    onUpdate: renderCloneHeroUI
+  });
+  renderCloneHeroUI(cloneHeroBridge.snapshot);
+  cloneHeroBridge.connect().catch(() => {});
+  return cloneHeroBridge;
+}
+
+function bindCloneHeroUI() {
+  dom.ghostRoutingMode?.addEventListener('change', async () => {
+    if (!cloneHeroBridge) { renderCloneHeroUI(); return; }
+    await cloneHeroBridge.setRoutingMode(dom.ghostRoutingMode.value);
+    renderCloneHeroUI(cloneHeroBridge.snapshot);
+  });
+  dom.ghostLatency?.addEventListener('input', () => {
+    const v = Number(dom.ghostLatency.value) || 0;
+    if (dom.ghostLatencyOut) dom.ghostLatencyOut.textContent = `${v > 0 ? '+' : ''}${v} ms`;
+    if (cloneHeroBridge) cloneHeroBridge.setLatency(v);
+  });
+  const nudge = (delta) => { if (cloneHeroBridge) cloneHeroBridge.nudgeLatency(delta); };
+  dom.btnGhostNudgeMinus50?.addEventListener('click', () => nudge(-50));
+  dom.btnGhostNudgeMinus10?.addEventListener('click', () => nudge(-10));
+  dom.btnGhostNudgePlus10?.addEventListener('click', () => nudge(10));
+  dom.btnGhostNudgePlus50?.addEventListener('click', () => nudge(50));
+  dom.btnGhostPause?.addEventListener('click', () => {
+    if (cloneHeroBridge) cloneHeroBridge.pause();
+    else if (engine.playing) engine.pause();
+  });
+  dom.btnGhostSyncStart?.addEventListener('click', async () => {
+    if (!cloneHeroBridge) { toast('No Backstage session is connected.', '', 2600); return; }
+    const result = await cloneHeroBridge.syncStart();
+    if (result.ok) toast(result.message, 'ok', 2200);
+    else toast(result.message || 'Could not start playback.', result.reason === 'routing' ? '' : 'error', 4200);
+  });
+}
+
 async function connectBackstageGhost() {
   try {
-    if (!isDesktop()) return null;
-    const session = await desktopGhostSession();
-    if (!session?.baseUrl || !session?.token) { ghostClient = null; return null; }
-    ghostClient = createGhostClient({ baseUrl: session.baseUrl, token: session.token });
+    ghostClient = await connectGhostClient({ bridge: window.prsDesktop });
+    if (!ghostClient) { ghostClient = null; setupCloneHeroBridge(null); renderCloneHeroUI(); return null; }
+    setupCloneHeroBridge(ghostClient);
     return ghostClient;
   } catch (_) {
     ghostClient = null;
+    setupCloneHeroBridge(null);
     return null;
   }
 }
@@ -6294,6 +6538,7 @@ function bindEvents() {
     try {
       if (!engine.initialized) await engine.init();
       if (!engine.loaded) { toast('Load a track first.', 'error'); return; }
+      if (!engine.playing && blockCloneHeroPlayback()) return;
       if (engine.playing) engine.pause(); else await engine.play();
       refreshTransportUI();
       if (engine.playing) {
@@ -6328,7 +6573,7 @@ function bindEvents() {
     const btn = e.target.closest('.stem-btn');
     if (!btn) return;
     const key = btn.dataset.stem;
-    if (!STEM_KEYS.includes(key)) return;
+    if (!channelKeys().includes(key)) return;
     if (btn.dataset.action === 'mute') toggleStemFlag(key, 'muted');
     else if (btn.dataset.action === 'solo') toggleStemFlag(key, 'solo');
   });
@@ -6437,7 +6682,7 @@ function bindEvents() {
   // FX
   dom.fxTargets.addEventListener('click', (e) => {
     const btn = e.target.closest('.fx-target-btn');
-    if (!btn || !TARGETS.includes(btn.dataset.target)) return;
+    if (!btn || !mixTargets().includes(btn.dataset.target)) return;
     state.activeTarget = btn.dataset.target;
     if (midi) midi.resetContinuous();
     renderFxGrid();
@@ -6727,7 +6972,7 @@ function bindEvents() {
   // Resize + visibility
   const relayout = () => {
     resizeWaveform();
-    for (const key of STEM_KEYS) stemFaders[key]?.sync();
+    for (const key of channelKeys()) stemFaders[key]?.sync();
     masterFaderControl?.sync();
     if (engine.loaded) state.waveDirty = true;
   };
@@ -6793,7 +7038,7 @@ async function launchStudio() {
     refreshBpmUI();
     refreshTransportUI();
     updateSettingsDiagnosticsSoon();
-    if (!engine.loaded) {
+    if (!engine.loaded && !cloneHeroBridge?.song) {
       try { await loadDemoTrack(); }
       catch (err) { hideProcessing(); toast(err.message || 'Demo could not load. Import a song from Music.', 'error', 5200); }
     }
@@ -6892,6 +7137,7 @@ async function boot() {
   resizeWaveform();
   registerServiceWorker();
   setupDesktopBridge().catch((err) => console.warn('Desktop bridge setup', err));
+  bindCloneHeroUI();
   connectBackstageGhost().catch(() => {});
   if (isDesktop() || isIosNative()) midi.init().catch(() => {});
 
@@ -6937,6 +7183,7 @@ if (typeof window !== 'undefined') {
       connectGhostClient,
       discoverGhostSession,
       get ghostClient() { return ghostClient; },
+      get cloneHeroBridge() { return cloneHeroBridge; },
       normalizeGhostBaseUrl,
       isLoopbackGhostUrl,
       refreshServerCache,

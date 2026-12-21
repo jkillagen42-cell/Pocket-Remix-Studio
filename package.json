@@ -1,6 +1,6 @@
 {
   "name": "pocket-remix-studio",
-  "version": "2.7.0",
+  "version": "2.8.0",
   "private": true,
   "description": "Pocket Remix Studio — four-stem remixing workstation for iPhone PWA, Windows and Linux desktop, with Nektar Impact LX25+ MIDI support.",
   "main": "desktop/main.js",
@@ -11,8 +11,8 @@
   },
   "scripts": {
     "start": "electron .",
-    "test:midi": "node --test tests/node/",
-    "test:e2e": "node tests/e2e/run-e2e.mjs",
+    "test:midi": "node --test tests/node/*.test.mjs",
+    "test:e2e": "node tests/e2e/run-e2e.mjs && node tests/e2e/clone-hero-e2e.mjs",
     "make:ico": "node desktop/make-ico.mjs",
     "dist:win": "node desktop/make-ico.mjs && electron-builder --win nsis portable --x64 --publish never",
     "dist:linux": "node desktop/make-ico.mjs && electron-builder --linux AppImage deb --x64 --publish never"

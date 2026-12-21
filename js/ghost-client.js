@@ -15,10 +15,12 @@ const DEFAULT_TIMEOUT_MS = 8000;
  * read from Backstage's own user-only token file by the main process; it never leaves the machine.
  */
 export async function discoverGhostSession(bridge) {
-  const api = bridge && typeof bridge.getGhostSession === 'function' ? bridge : null;
-  if (!api) return null;
+  let readSession = null;
+  if (typeof bridge === 'function') readSession = bridge;
+  else if (bridge && typeof bridge.getGhostSession === 'function') readSession = () => bridge.getGhostSession();
+  if (!readSession) return null;
   try {
-    const session = await api();
+    const session = await readSession();
     if (!session || !session.baseUrl || !isLoopbackGhostUrl(session.baseUrl)) return null;
     // Token type check without an inline secret placeholder.
     const token = session && session.token && String(session.token).trim ? String(session.token).trim() : '';
@@ -149,6 +151,86 @@ export function createGhostClient(options = {}) {
     });
   }
 
+  /** Prepared Clone Hero song metadata, or null when Backstage has no prepared song (404). */
+  async function getPerformanceSong() {
+    try {
+      return await requestJson(fetchImpl, `${baseUrl}/ghost/v1/perform/song`, {
+        method: 'GET',
+        headers: tokenHeaders(token)
+      });
+    } catch (error) {
+      if (error?.status === 404) return null;
+      throw error;
+    }
+  }
+
+  async function getPerformanceCandidates() {
+    return await requestJson(fetchImpl, `${baseUrl}/ghost/v1/perform/candidates`, {
+      method: 'GET',
+      headers: tokenHeaders(token)
+    });
+  }
+
+  async function selectPerformanceSong(songId) {
+    return await requestJson(fetchImpl, `${baseUrl}/ghost/v1/perform/select`, {
+      method: 'POST',
+      headers: { ...tokenHeaders(token), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ songId: String(songId || '') })
+    });
+  }
+
+  /** Raw bytes of one stem of the currently prepared song. The token goes in the header only. */
+  async function downloadPerformanceStem(songId, stemId) {
+    const url = `${baseUrl}/ghost/v1/perform/audio/${encodeURIComponent(String(songId || ''))}/${encodeURIComponent(String(stemId || ''))}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
+    try {
+      const response = await fetchImpl(url, {
+        method: 'GET',
+        headers: tokenHeaders(token),
+        cache: 'no-store',
+        signal: controller.signal
+      });
+      if (!response.ok) {
+        const text = await response.text().catch(() => '');
+        const error = new Error(`Ghost Performer API error ${response.status}: ${text.slice(0, 160) || response.statusText || 'stem download failed'}`);
+        error.status = response.status;
+        throw error;
+      }
+      return await response.arrayBuffer();
+    } catch (error) {
+      if (error?.name === 'AbortError') throw new Error('The stem download from Ghost Performer timed out.');
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function setPerformanceRoutingMode(mode) {
+    return await requestJson(fetchImpl, `${baseUrl}/ghost/v1/perform/routing-mode`, {
+      method: 'POST',
+      headers: { ...tokenHeaders(token), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: String(mode || '') })
+    });
+  }
+
+  async function reportPerformanceTransport(report = {}) {
+    return await requestJson(fetchImpl, `${baseUrl}/ghost/v1/perform/transport`, {
+      method: 'POST',
+      headers: { ...tokenHeaders(token), 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        connected: report.connected !== false,
+        songId: report.songId || null,
+        isPlaying: Boolean(report.isPlaying),
+        ended: Boolean(report.ended),
+        positionMs: Number(report.positionMs) || 0,
+        durationMs: Number(report.durationMs) || 0,
+        latencyOffsetMs: Number(report.latencyOffsetMs) || 0,
+        clockSource: 'manual'
+      })
+    });
+  }
+
   /**
    * Reads server-sent ghost/v1 events. It reconnects after a stream error unless signal is aborted.
    * @param {(event: { type: string, data: string }) => void} onEvent
@@ -207,5 +289,9 @@ export function createGhostClient(options = {}) {
     }
   }
 
-  return { baseUrl, getState, sendAnchor, claimRoute, sendMidiIntent, readEvents };
+  return {
+    baseUrl, getState, sendAnchor, claimRoute, sendMidiIntent, readEvents,
+    getPerformanceSong, getPerformanceCandidates, selectPerformanceSong,
+    downloadPerformanceStem, setPerformanceRoutingMode, reportPerformanceTransport
+  };
 }
