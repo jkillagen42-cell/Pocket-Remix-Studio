@@ -1,0 +1,30 @@
+name: Bug report
+description: Report a defect with evidence.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Expected result, actual result, steps to reproduce.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+  - type: dropdown
+    id: env
+    attributes:
+      label: Environment
+      options:
+        - Windows workstation
+        - Wimblton Linux workstation
+        - Cloud / GitHub
+        - Mobile
+        - Other
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Logs, test output or screenshots. Never include tokens, passwords or private keys.

@@ -1,0 +1,41 @@
+name: Development task
+description: Actionable development or documentation task.
+body:
+  - type: input
+    id: product
+    attributes:
+      label: Software product
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and deliverables
+      description: What must be built or changed.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence and references
+      description: Files, commits, issues or docs that justify the task.
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria and required testing
+  - type: dropdown
+    id: env
+    attributes:
+      label: Required execution environment
+      options:
+        - Cloud / GitHub
+        - Windows workstation
+        - Wimblton Linux workstation
+        - Mobile
+        - Cross-platform
+        - Manual owner action
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Suggested priority
+      options: [Critical, High, Medium, Low]
