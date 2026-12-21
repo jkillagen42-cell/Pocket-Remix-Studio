@@ -90,7 +90,15 @@ export class MidiController {
   _loadProfiles() {
     try {
       const raw = this._storage()?.getItem(PROFILE_KEY);
-      if (raw) return normalizeProfiles(JSON.parse(raw));
+      if (raw) {
+        const saved = normalizeProfiles(JSON.parse(raw));
+        // Migrate older saved profile lists: append new built-in profiles once by id.
+        const ids = new Set(saved.map((p) => p.id));
+        for (const def of defaultMidiProfiles()) {
+          if (!ids.has(def.id)) saved.push(normalizeProfiles([def])[0]);
+        }
+        return saved;
+      }
     } catch (_) { /* fall through to defaults */ }
     // Normalize into fresh mutable copies (built-in defaults are frozen).
     return normalizeProfiles(defaultMidiProfiles());
