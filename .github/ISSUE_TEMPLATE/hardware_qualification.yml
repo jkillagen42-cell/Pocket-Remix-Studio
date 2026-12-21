@@ -1,0 +1,28 @@
+name: Hardware qualification
+description: Record a physical or local-machine qualification step.
+labels: ["hardware-qualification"]
+body:
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware, device or machine
+    validations:
+      required: true
+  - type: textarea
+    id: procedure
+    attributes:
+      label: Procedure and expected result
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options: [Not run yet, Pass, Fail, Blocked]
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Commands, logs, versions and dates. Record only what was observed.
