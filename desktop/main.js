@@ -13,6 +13,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const { spawn, spawnSync } = require('node:child_process');
+const { normalizeGhostSessionRecord } = require('./ghost-session-record.cjs');
 
 const APP_SCHEME = 'prs';
 const APP_HOST = 'app';
@@ -460,11 +461,10 @@ function readGhostSession() {
   try {
     const recordPath = process.env.PRS_GHOST_SESSION_FILE || ghostSessionPath();
     if (!fs.existsSync(recordPath)) return null;
-    const record = JSON.parse(fs.readFileSync(recordPath, 'utf8'));
-    if (!record || typeof record !== 'object') return null;
-    if (String(record.protocol || '') !== 'ghost/v1' || !isLoopbackGhostUrl(record.baseUrl)) return null;
-    const tokenFile = typeof record.tokenFile === 'string' && record.tokenFile ? record.tokenFile : '';
-    if (!tokenFile || !fs.existsSync(tokenFile)) return null;
+    const record = normalizeGhostSessionRecord(JSON.parse(fs.readFileSync(recordPath, 'utf8')));
+    if (!record || !isLoopbackGhostUrl(record.baseUrl)) return null;
+    const tokenFile = record.tokenFile;
+    if (!fs.existsSync(tokenFile)) return null;
     const token = fs.readFileSync(tokenFile, 'utf8').trim();
     if (!token) return null;
     return { baseUrl: String(record.baseUrl).replace(/\/$/, ''), token, tokenFile };
