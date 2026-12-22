@@ -11,7 +11,7 @@ Pocket Remix Studio 2.8.0 connects to Backstage's authenticated loopback Ghost P
 - **Performance panel**: connection, Backstage status, current song, actual channel list, routing mode, latency compensation (`-5000..5000 ms`), **Sync start**, **Pause Pocket Remix** and ±10/±50 ms nudges.
 - **Manual sync only**: no Clone Hero clock API exists, so synchronization is manual. The panel says so; drift is not measured.
 - **Duplicate playback guard**: **Normal Clone Hero** (default) and **Monitoring** keep the Clone Hero track paused and muted inside Pocket Remix. Only **Live Remix Performance** lets Pocket Remix play; lower Clone Hero song/instrument music volumes in Clone Hero's own settings to avoid two audible copies.
-- **MIDI**: the fifth built-in profile **LX25+ Clone Hero** maps knobs 1–8 to Lead guitar, Rhythm guitar, Bass, Drums, Vocals, Keys, Master mix and Other. Existing profiles and hardware mappings are unchanged.
+- **MIDI**: the fifth built-in profile **LX25+ Clone Hero** maps knobs 1–8 to Lead guitar, Rhythm guitar, Bass, Drums, Vocals, Keys, Master mix and Other. Existing profiles and hardware mappings are unchanged. The Responsive **dual-bank** layout is preserved: **Inst** knobs/fader control the mixer and **Mixer** knobs control the independent FX rack (`fxBankKnob1`–`8`, optional `fxBankFader`), with immediate first-CC response when soft takeover is off and a bank-switch pickup reset. The saved `Nektar-LX25-Final.json` (34 learned overrides plus keyboard zone 60–84) loads unchanged.
 
 See [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) for the v2.8.0 change list and [docs/TESTING.md](docs/TESTING.md) for the test commands.
 

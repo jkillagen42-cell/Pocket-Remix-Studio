@@ -403,6 +403,15 @@ export const LOGICAL_CONTROLS = Object.freeze([
   { id: 'knob6', label: 'Knob 6', group: 'Knobs', defaultAction: 'fx.highpass', continuous: true },
   { id: 'knob7', label: 'Knob 7', group: 'Knobs', defaultAction: 'fx.intensity', continuous: true },
   { id: 'knob8', label: 'Knob 8', group: 'Knobs', defaultAction: 'loop.length', continuous: true },
+  { id: 'fxBankKnob1', label: 'FX bank knob 1', group: 'FX bank (Mixer button)', defaultAction: 'fx.reverb', continuous: true },
+  { id: 'fxBankKnob2', label: 'FX bank knob 2', group: 'FX bank (Mixer button)', defaultAction: 'fx.echo', continuous: true },
+  { id: 'fxBankKnob3', label: 'FX bank knob 3', group: 'FX bank (Mixer button)', defaultAction: 'fx.delay', continuous: true },
+  { id: 'fxBankKnob4', label: 'FX bank knob 4', group: 'FX bank (Mixer button)', defaultAction: 'fx.distortion', continuous: true },
+  { id: 'fxBankKnob5', label: 'FX bank knob 5', group: 'FX bank (Mixer button)', defaultAction: 'fx.bassboost', continuous: true },
+  { id: 'fxBankKnob6', label: 'FX bank knob 6', group: 'FX bank (Mixer button)', defaultAction: 'fx.flanger', continuous: true },
+  { id: 'fxBankKnob7', label: 'FX bank knob 7', group: 'FX bank (Mixer button)', defaultAction: 'fx.bitcrusher', continuous: true },
+  { id: 'fxBankKnob8', label: 'FX bank knob 8', group: 'FX bank (Mixer button)', defaultAction: 'fx.vinyl', continuous: true },
+  { id: 'fxBankFader', label: 'FX bank fader (if different)', group: 'FX bank (Mixer button)', defaultAction: 'master.volume', continuous: true },
   { id: 'fader1', label: 'Fader', group: 'Fader', defaultAction: 'master.volume', continuous: true },
   // Transport
   { id: 'transportLoop', label: 'Transport · Loop', group: 'Transport', defaultAction: 'transport.toggleLoop' },
@@ -423,7 +432,9 @@ export const LOGICAL_CONTROLS = Object.freeze([
 ]);
 
 export const LOGICAL_BY_ID = Object.freeze(Object.fromEntries(LOGICAL_CONTROLS.map((c) => [c.id, c])));
-export const CONTROL_GROUPS = Object.freeze(['Pads', 'Knobs', 'Fader', 'Transport', 'Wheels', 'Footswitch', 'Keyboard', 'Profile']);
+export const CONTROL_GROUPS = Object.freeze(['Pads', 'Knobs', 'FX bank (Mixer button)', 'Fader', 'Transport', 'Wheels', 'Footswitch', 'Keyboard', 'Profile']);
+
+export const isFxBankControl = (id) => /^fxBank(?:Knob[1-8]|Fader)$/.test(id || '');
 
 export function defaultLogicalActions() {
   const actions = {};
@@ -791,6 +802,7 @@ export function displaySourceForLogical(profile, logical, detectedPreset = null)
   if (!profile) return 'Not mapped';
   const override = profile.overrides?.[logical];
   if (override) return formatSourceKey(override);
+  if (isFxBankControl(logical)) return 'Not mapped — switch hardware to Mixer and Learn';
   if (logical === 'keyboard') {
     const z = normalizeKeyboardZone(profile.keyboardZone);
     return `Notes ${z.low}–${z.high}`;
@@ -858,6 +870,22 @@ export function learnAssignment(profile, logical, message) {
     delete next.overrides.keyboard;
     next.keyboardZone = { low: src.note, high: Math.min(127, src.note + 24) };
     return { profile: next, ok: true, message: `Keyboard zone set to notes ${next.keyboardZone.low}–${next.keyboardZone.high}.`, source: displaySourceForLogical(next, logical) };
+  }
+  // Second-bank learning is additive. Never steal a learned control, including wildcard bindings.
+  const fxBank = isFxBankControl(logical);
+  if (fxBank) {
+    if (src.type !== 'cc') return { profile, ok: false, error: 'FX bank requires a rotary/fader CC. Press Mixer, then move the intended control.' };
+    if ([0, 1, 32, 64].includes(src.cc) || src.cc >= 120 || Object.values(TRANSPORT_CC).includes(src.cc)) {
+      return { profile, ok: false, error: 'This MIDI CC is reserved for an existing/global control.' };
+    }
+    if (![...Array.from({length: 8}, (_, i) => `knob${i + 1}`), 'fader1'].every(id => profile.overrides?.[id])) {
+      return { profile, ok: false, error: 'Learn all eight original knobs and original fader before adding a separate FX bank.' };
+    }
+  }
+  for (const [other, source] of Object.entries(next.overrides)) {
+    if (other !== logical && (fxBank || isFxBankControl(other)) && sourceMatches(source, message)) {
+      return { profile, ok: false, error: `Already mapped to ${LOGICAL_BY_ID[other]?.label || other}; existing mapping kept. ${fxBank ? 'Press Mixer and try a different control. If the fader uses the same signal in both modes, leave its extra row unmapped.' : 'Clear the additional bank mapping first if you intend to replace it.'}` };
+    }
   }
   // Remove a conflicting override on another logical control.
   for (const [other, source] of Object.entries(next.overrides)) {

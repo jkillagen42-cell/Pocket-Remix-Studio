@@ -9,7 +9,7 @@
 import {
   defaultMidiProfiles, normalizeProfiles, defaultMidiSettings, normalizeMidiSettings,
   activeProfile, MIDI_PROFILE_FORMAT, LOGICAL_BY_ID, MIDI_ACTIONS, HARDWARE_PRESETS,
-  messageToSource, resolveMessage, detectControllerPreset, learnAssignment,
+  messageToSource, resolveMessage, detectControllerPreset, learnAssignment, isFxBankControl,
   clearAssignment, displaySourceForLogical, sourceForLogical, sourceForVirtualControl,
   formatSourceKey, parseSourceKey, StuckNoteGuard, ContinuousCcProcessor, ENCODER_MODE_IDS,
   LX25_KNOB_CCS, LED_PAD_NOTES, FEEDBACK_TRANSPORT_CC, MIDI_CLOCK_PPQN, MIDI_REALTIME,
@@ -54,6 +54,7 @@ export class MidiController {
     this._selectedInput = null;
     this._attached = null;
     this.detectedPreset = null;
+    this.lastKnobBank = null;
     this.monitor = [];
     this.messageCount = 0;
     this.lastMessageAt = 0;
@@ -159,6 +160,7 @@ export class MidiController {
       activeProfileId: this.activeProfileId(),
       activeProfileName: profile?.name || '',
       detectedPreset: this.detectedPreset,
+      lastKnobBank: this.lastKnobBank,
       settings: { ...this.settings },
       learn: this.learnArmed ? {
         logical: this.learnArmed.logical,
@@ -891,6 +893,7 @@ export class MidiController {
     if (result?.ok) {
       const i = this.profiles.findIndex((p) => p.id === this.activeProfileId());
       if (i >= 0) this.profiles[i] = result.profile;
+      this.continuous.clearAll();
       this.saveProfiles();
       this.onLearn({ ok: true, logical, message: result.message, source: result.source });
     } else {
@@ -1079,7 +1082,7 @@ export class MidiController {
     }
 
     // LX25+ controller preset auto-detection from CCs.
-    if (profile.kind === 'lx25' && profile.controllerPreset === 'auto' && message.type === 'cc') {
+    if (profile.kind === 'lx25' && profile.controllerPreset === 'auto' && message.type === 'cc' && !isFxBankControl(resolveMessage(profile, message, this.detectedPreset)?.logical)) {
       const detected = detectControllerPreset(profile, message, this.detectedPreset);
       if (detected && detected !== this.detectedPreset) {
         this.detectedPreset = detected;
@@ -1151,9 +1154,17 @@ export class MidiController {
       const raw = message.value ?? 0;
       let processed = null;
       if (message.type === 'cc' && !simulated && actionMeta?.continuous) {
-        const isKnob = /^knob[1-8]$/.test(resolved.logical || '');
-        const isFader = resolved.logical === 'fader1';
+        const isPrimaryKnob = /^knob[1-8]$/.test(resolved.logical || '');
+        const isAlternateKnob = /^fxBankKnob[1-8]$/.test(resolved.logical || '');
+        const isKnob = isPrimaryKnob || isAlternateKnob;
+        const isFader = resolved.logical === 'fader1' || resolved.logical === 'fxBankFader';
         if (isKnob || isFader) {
+
+          if (isKnob) {
+            const bank = isAlternateKnob ? 'Mixer / FX' : 'Inst / original';
+            if (this.lastKnobBank !== bank) this.continuous.clearAll();
+            this.lastKnobBank = bank;
+          }
           const relative = isKnob && profile.encoderMode && profile.encoderMode !== 'absolute';
           const softTakeover = !relative && Boolean(profile.softTakeover);
           if (relative || softTakeover) {

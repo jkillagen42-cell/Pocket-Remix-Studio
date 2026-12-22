@@ -212,14 +212,17 @@ try {
     outputChannelOptions: document.querySelectorAll('#midiOutputChannel option').length,
     ledFeedbackControl: Boolean(document.getElementById('midiLedFeedback')),
     clockOutControl: Boolean(document.getElementById('midiClockOut')),
-    outputLog: Boolean(document.getElementById('midiOutputList'))
+    outputLog: Boolean(document.getElementById('midiOutputList')),
+    fxBankGroup: Array.from(document.querySelectorAll('#midiMappings .midi-map-group-title')).some((el) => el.textContent === 'FX bank (Mixer button)')
   }));
   check(midiDom.pads === 8, `Expected 8 virtual pads, got ${midiDom.pads}`);
   check(midiDom.keys === 25, `Expected 25 virtual keys, got ${midiDom.keys}`);
   check(midiDom.knobs === 8, `Expected 8 virtual knobs, got ${midiDom.knobs}`);
   check(midiDom.transport === 6, `Expected 6 transport buttons, got ${midiDom.transport}`);
-  check(midiDom.mappings === 29, `Expected 29 mapping rows, got ${midiDom.mappings}`);
-  check(midiDom.learnButtons === 29, `Expected 29 Learn buttons, got ${midiDom.learnButtons}`);
+  // 29 original controls + 8 FX-bank knobs + 1 FX-bank fader from the Responsive dual-bank MIDI change.
+  check(midiDom.mappings === 38, `Expected 38 mapping rows, got ${midiDom.mappings}`);
+  check(midiDom.learnButtons === 38, `Expected 38 Learn buttons, got ${midiDom.learnButtons}`);
+  check(midiDom.fxBankGroup, 'FX bank (Mixer button) mapping group is missing');
   check(midiDom.profileOptions === 5, `Expected 5 built-in profiles, got ${midiDom.profileOptions}`);
   check(midiDom.encoderModeOptions === 4, `Expected 4 knob encoder modes, got ${midiDom.encoderModeOptions}`);
   check(midiDom.softTakeoverControl, 'Soft takeover checkbox is missing');

@@ -4976,7 +4976,7 @@ function renderMidiProfiles(snapshot) {
       ? (snapshot.detectedPreset ? `auto → Preset ${snapshot.detectedPreset}` : 'auto-detect waiting for a knob or fader CC')
       : `Preset ${profile.controllerPreset}`;
     const zone = normalizeKeyboardZone(profile.keyboardZone);
-    dom.midiProfileDetail.textContent = `Profile “${profile.name}” · ${profile.kind === 'lx25' ? 'LX25+ mode' : 'Universal MIDI'} · ${presetText} · knobs ${encoderModeLabel(profile.encoderMode || 'absolute')} · soft takeover ${profile.softTakeover ? 'on' : 'off'} · keyboard zone notes ${zone.low}–${zone.high} · Program Change switching ${profile.programChangeSwitch ? 'on' : 'off'}.`;
+    dom.midiProfileDetail.textContent = `Profile “${profile.name}” · ${profile.kind === 'lx25' ? 'LX25+ mode' : 'Universal MIDI'} · ${presetText} · knobs ${encoderModeLabel(profile.encoderMode || 'absolute')} · soft takeover ${profile.softTakeover ? 'on' : 'off'} · keyboard zone notes ${zone.low}–${zone.high} · Program Change switching ${profile.programChangeSwitch ? 'on' : 'off'}. Last physical knob bank: ${snapshot.lastKnobBank || 'not observed yet'}.`;
   }
   if (dom.midiLearnBanner) {
     const learn = snapshot.learn;
@@ -5011,6 +5011,11 @@ function renderMidiMappings(snapshot) {
       title.className = 'midi-map-group-title';
       title.textContent = group;
       section.appendChild(title);
+      if (group === 'FX bank (Mixer button)') {
+        const instructions = document.createElement('p');
+        instructions.textContent = 'Press hardware Mixer, then Learn each FX knob. These separate CC bindings preserve your original Inst bank. The extra fader row is only needed if Mixer sends a different fader CC. Soft takeover is optional: uncheck it in Profiles & preset for immediate response, or check it to prevent parameter jumps.';
+        section.appendChild(instructions);
+      }
       for (const c of controls) {
         const learned = Boolean(profile.overrides?.[c.id]);
         const listening = snapshot.learn?.logical === c.id;
