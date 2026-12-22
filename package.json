@@ -40,6 +40,7 @@
       "icons/**/*",
       "desktop/main.js",
       "desktop/preload.js",
+      "desktop/ghost-session-record.cjs",
       "package.json",
       "!desktop/build/**/*",
       "!desktop/make-ico.mjs"
