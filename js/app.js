@@ -39,7 +39,7 @@ import {
   isIosNative, iosGetInfo, iosSetNowPlaying, iosOnRemoteCommand, iosCanShare, iosShareBlob
 } from './ios-bridge.js';
 import { LiveInputEngine, wsUrlForServer, liveStreamUrl, fetchLiveSources, httpUrlForServer } from './live-input.js';
-import { createGhostClient, connectGhostClient, discoverGhostSession, normalizeGhostBaseUrl, isLoopbackGhostUrl } from './ghost-client.js';
+import { createGhostClient, connectGhostClient, discoverGhostSession, normalizeGhostBaseUrl, isLoopbackGhostUrl, createGhostReconnectController } from './ghost-client.js';
 import { CloneHeroBridge, channelStyle, MANUAL_SYNC_NOTE, LATENCY_MIN_MS, LATENCY_MAX_MS } from './clone-hero-bridge.js';
 
 const TARGETS = ['mix', ...STEM_KEYS];
@@ -6364,7 +6364,28 @@ function bindCloneHeroUI() {
   });
 }
 
+let ghostReconnect = null;
+
+function ensureGhostReconnect() {
+  if (!ghostReconnect) {
+    ghostReconnect = createGhostReconnectController({
+      isConnected: () => Boolean(cloneHeroBridge?.connected),
+      isBusy: () => Boolean(cloneHeroBridge?.connecting),
+      intervalMs: 3000,
+      reconnect: async () => {
+        const client = await connectGhostClient({ bridge: window.prsDesktop });
+        if (!client) return false;
+        ghostClient = client;
+        setupCloneHeroBridge(client);
+        return true;
+      }
+    });
+  }
+  ghostReconnect.start();
+}
+
 async function connectBackstageGhost() {
+  ensureGhostReconnect();
   try {
     ghostClient = await connectGhostClient({ bridge: window.prsDesktop });
     if (!ghostClient) { ghostClient = null; setupCloneHeroBridge(null); renderCloneHeroUI(); return null; }

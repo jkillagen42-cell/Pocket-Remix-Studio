@@ -295,3 +295,47 @@ export function createGhostClient(options = {}) {
     downloadPerformanceStem, setPerformanceRoutingMode, reportPerformanceTransport
   };
 }
+
+/**
+ * Retries discovery and connection while the Backstage performance bridge is offline.
+ * Backstage writes a new session record (address and token) for every performance session,
+ * so a dropped stream or a restarted session needs a fresh discovery, not just a retry of
+ * the old address. Ticks never overlap and stop once isConnected() reports true.
+ */
+export function createGhostReconnectController(options = {}) {
+  const isConnected = options.isConnected || (() => false);
+  const isBusy = options.isBusy || (() => false);
+  const reconnect = options.reconnect || (async () => {});
+  const intervalMs = Number(options.intervalMs) > 0 ? Number(options.intervalMs) : 3000;
+  const setIntervalImpl = options.setIntervalImpl || ((fn, ms) => setInterval(fn, ms));
+  const clearIntervalImpl = options.clearIntervalImpl || ((id) => clearInterval(id));
+  let timer = null;
+  let running = false;
+
+  async function tick() {
+    if (running || isConnected() || isBusy()) return false;
+    running = true;
+    try {
+      await reconnect();
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      running = false;
+    }
+  }
+
+  return {
+    tick,
+    start() {
+      if (timer !== null) return;
+      timer = setIntervalImpl(() => { tick().catch(() => {}); }, intervalMs);
+    },
+    stop() {
+      if (timer === null) return;
+      try { clearIntervalImpl(timer); } catch (_) { /* ignore */ }
+      timer = null;
+    },
+    get running() { return running; }
+  };
+}

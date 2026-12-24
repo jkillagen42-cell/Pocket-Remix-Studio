@@ -236,7 +236,7 @@ The v2.0.0 E2E flow (headless Chromium) additionally confirmed: launch with demo
 
 ## Clone Hero bridge tests (v2.8.0)
 
-- `npm run test:midi` runs all Node tests, including `tests/node/clone-hero-bridge.test.mjs` (channel mapping, combined mix, routing guard, manual sync start, latency, transport report, stale-load cancellation, SSE updates, token header usage) and the 5-profile MIDI checks.
+- `npm run test:midi` runs all Node tests, including `tests/node/clone-hero-bridge.test.mjs` (channel mapping, combined mix, routing guard, manual sync start, latency, transport report, stale-load cancellation, SSE updates, token header usage), `tests/node/ghost-reconnect.test.mjs` (Backstage session restart rediscovery, no overlapping attempts, stop once connected) and the 5-profile MIDI checks.
 - `npm run test:e2e` runs both Playwright suites: `tests/e2e/run-e2e.mjs` (standalone app) and `tests/e2e/clone-hero-e2e.mjs` (mock `ghost/v1` server with token auth, OPTIONS preflight, SSE performance events, real WAV stems, combined mix chart, routing protection, latency nudges, mute/solo/FX and the LX25+ Clone Hero profile).
 - On a machine that already has a compatible Chromium, set `PRS_CHROMIUM_PATH` to its executable to skip the Playwright browser download.
 - Physical checks (real Backstage session, real `.sng` charts, Clone Hero export and Nektar LX25+ hardware) still need the target PC.
